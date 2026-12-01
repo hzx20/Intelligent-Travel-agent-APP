@@ -321,3 +321,19 @@ test('游客 AI 建议原子应用并保留关联快照', async () => {
   trip = await store.applyAi(id,{version:trip.version,operations:[{action:'remove',item_id:item}]})
   assert.equal(trip.reservations[0].item_id,null); assert.equal(trip.reservations[0].item_name,'西湖')
 })
+
+test('整份本机行程与追加在重复请求时只保存一次', async () => {
+  const { store } = fixture()
+  const snapshot = { title:'青海', destination:'青海', start_date:null, cover_url:'https://example.com/a.jpg',
+    days:[{theme:'湖',items:[{name:'青海湖', note:'早去'}]}], places:[{name:'茶卡'}] }
+  const requestId = '55d61a0b-339f-4e45-923d-b6a0b670a371'
+  const first = await store.saveSnapshot({requestId,snapshot})
+  assert.equal((await store.saveSnapshot({requestId,snapshot})).id, first.id)
+  assert.equal((await store.list()).items.length, 1)
+  await assert.rejects(store.saveSnapshot({requestId,snapshot:{...snapshot,title:'其他'}}), {status:409})
+  const append = {requestId:'c9493906-853c-45ef-89df-a95a53a02cf2',snapshot,targetId:first.id,version:first.version}
+  const saved = await store.saveSnapshot(append)
+  assert.equal(saved.days.length, 2)
+  assert.equal((await store.saveSnapshot(append)).days.length, 2)
+  await assert.rejects(store.saveSnapshot({...append,requestId:'5957a87b-7478-4dfa-97a0-321630457853'}),{status:409})
+})

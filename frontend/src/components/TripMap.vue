@@ -3,7 +3,7 @@ import { onMounted, onBeforeUnmount, nextTick, ref, watch } from 'vue'
 import { loadAmap } from '../utils/amap'
 import { waitForMapReady } from '../utils/mapReady'
 import { isLocationFreeRest } from '../utils/tripRouteSummary'
-const props = defineProps({ items: { type: Array, default: () => [] }, selectedId: { type: Number, default: null }, routes: { type: Array, default: () => [] }, connect: { type: Boolean, default: true },active:{type:Boolean,default:true},unavailableMessage:{type:String,default:'地图暂不可用，行程编辑不受影响。'},emptyMessage:{type:String,default:'添加带坐标的地点后，将在这里显示。'} })
+const props = defineProps({ items: { type: Array, default: () => [] }, selectedId: { type: Number, default: null }, routes: { type: Array, default: () => [] }, connect: { type: Boolean, default: true }, connectGroups: { type: Array, default: null },active:{type:Boolean,default:true},unavailableMessage:{type:String,default:'地图暂不可用，行程编辑不受影响。'},emptyMessage:{type:String,default:'添加带坐标的地点后，将在这里显示。'} })
 const emit = defineEmits(['select'])
 const container = ref(null), error = ref(''), ready = ref(false), hasPoints = ref(false)
 let map = null, AMap = null, overlays = [], disposed = false, lastGeometry = null
@@ -40,14 +40,14 @@ function draw() {
     overlays.push(marker)
   })
   // Match the route API's adjacency rule and keep unresolved place stops as breaks.
-  const stops = props.items.filter(item => !isLocationFreeRest(item))
-  if (props.connect) stops.slice(1).forEach((end, index) => {
+  const groups = props.connectGroups || [props.items]
+  if (props.connect) groups.forEach((group, groupIndex) => { const stops = group.filter(item => !isLocationFreeRest(item)); stops.slice(1).forEach((end, index) => {
     const start = stops[index]
     if (start.lng == null || start.lat == null || end.lng == null || end.lat == null) return
     const route = props.routes.find(r => r.origin_id === start.id && r.destination_id === end.id)
     const actual = route?.polyline?.length > 1
-    overlays.push(new AMap.Polyline({ path: actual ? route.polyline : [[start.lng, start.lat], [end.lng, end.lat]], strokeColor: '#23815e', strokeWeight: 3, strokeStyle: actual ? 'solid' : 'dashed' }))
-  })
+    overlays.push(new AMap.Polyline({ path: actual ? route.polyline : [[start.lng, start.lat], [end.lng, end.lat]], strokeColor: ['#27a9df','#05b7b9','#00b985','#8c82d9'][groupIndex % 4], strokeWeight: 3, strokeStyle: actual ? 'solid' : 'dashed' }))
+  }) })
   if (overlays.length) map.add(overlays)
   if (fit) fitAll()
 }
@@ -80,6 +80,7 @@ onBeforeUnmount(() => { disposed = true; initialization?.abort(); map?.destroy()
 watch(() => props.items, ()=>{draw();focusSelected()}, { deep: true })
 watch(() => props.routes, draw, { deep: true })
 watch(() => props.connect, draw)
+watch(() => props.connectGroups, draw, { deep: true })
 watch(() => props.selectedId, id => {
   draw()
   focusSelected()

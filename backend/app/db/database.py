@@ -79,6 +79,8 @@ def _add_missing_columns():
                     conn.execute(text(f"ALTER TABLE ai_plans ADD COLUMN {col} {ddl}"))
             for plan_id, in conn.execute(text("SELECT id FROM ai_plans WHERE revision = '' OR revision IS NULL")).fetchall():
                 conn.execute(text('UPDATE ai_plans SET revision=:revision WHERE id=:id'),{'revision':str(uuid4()),'id':plan_id})
+        if 'trips' in tables and 'cover_url' not in {c['name'] for c in insp.get_columns('trips')}:
+            conn.execute(text("ALTER TABLE trips ADD COLUMN cover_url VARCHAR(1000) NOT NULL DEFAULT ''"))
         if 'trips' in tables and 'walking_preferences' not in {c['name'] for c in insp.get_columns('trips')}:
             conn.execute(text("ALTER TABLE trips ADD COLUMN walking_preferences JSON NOT NULL DEFAULT '{}'"))
         if 'trips' in tables and 'budget_review' not in {c['name'] for c in insp.get_columns('trips')}:

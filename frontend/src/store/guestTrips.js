@@ -253,6 +253,45 @@ export function createGuestTrips(options = {}) {
       return { items }
     },
     async get(id) { return copy(read(id).trip) },
+    async saveSnapshot({ requestId, snapshot, targetId = null, version = null }) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) fail('保存标识不正确')
+      const title = text(snapshot.title, '旅行名称', 100, { required: true }).trim()
+      const destination = text(snapshot.destination ?? '', '目的地', 100).trim()
+      const startDate = dateOrNull(snapshot.start_date)
+      const cover = text(snapshot.cover_url ?? '', '封面', 1000)
+      if (!Array.isArray(snapshot.days) || snapshot.days.length > 30 || !Array.isArray(snapshot.places) || snapshot.places.length > 500) fail('行程内容不正确')
+      const days = snapshot.days.map(day => ({ theme: text(day.theme ?? '', '每日主题', 100), items: (day.items || []).map(itemFields) }))
+      if (days.some(day => day.items.length > 200) || days.reduce((n, day) => n + day.items.length, 0) > 500) fail('行程项目过多')
+      const places = snapshot.places.map(placeFields)
+      const payload = JSON.stringify({ snapshot, targetId, version })
+      const id = targetId || `guest-${requestId}`
+      return locked(id, () => {
+        if (targetId) {
+          const record = read(id), saved = (record.snapshot_requests || {})[requestId]
+          if (saved) { if (saved !== payload) fail('此次保存内容与之前提交的不一致', 409); return copy(record.trip) }
+          if (record.trip.version !== version) fail('行程已在其他页面更新，请刷新后重试', 409)
+          if (record.trip.days.length + days.length > 30) fail('一段旅行最多 30 天')
+          for (const day of days) record.trip.days.push({ id: record.nextId++, day_number: record.trip.days.length + 1, theme: day.theme, items: day.items.map((item, index) => ({ id: record.nextId++, sort_order: index, ...item })) })
+          record.trip.places.push(...places.map(place => ({ id: record.nextId++, ...place })))
+          record.trip.version++; record.trip.updated_at = clock()
+          record.snapshot_requests = { ...record.snapshot_requests, [requestId]: payload }
+          write(id, record); return copy(record.trip)
+        }
+        const existing = storage().getItem(key(id))
+        if (existing !== null) {
+          const record = read(id)
+          if (record.snapshot_requests?.[requestId] !== payload) fail('此次保存内容与之前提交的不一致', 409)
+          return copy(record.trip)
+        }
+        const now = clock(), record = { schema: SCHEMA, nextId: 1, migrations: [], snapshot_requests: { [requestId]: payload }, trip: {
+          id, title, destination, start_date: startDate, cover_url: cover, status: 'planning', source_plan_id: null,
+          version: 1, created_at: now, updated_at: now, days: [], places: [], reservations: [],
+        } }
+        for (const day of (days.length ? days : [{ theme: '', items: [] }])) record.trip.days.push({ id: record.nextId++, day_number: record.trip.days.length + 1, theme: day.theme, items: day.items.map((item, index) => ({ id: record.nextId++, sort_order: index, ...item })) })
+        record.trip.places = places.map(place => ({ id: record.nextId++, ...place }))
+        write(id, record); return copy(record.trip)
+      })
+    },
     async create(data) {
       const title = text(data.title, '旅行名称', 100, { required: true }).trim()
       const destination = text(data.destination ?? '', '目的地', 100).trim()

@@ -327,7 +327,7 @@ def _serialize(trip: Trip, *, include_location_candidates=True, include_budget_r
         return {**fields(day, "id day_number theme"),
                 "route_preferences": {key: value['mode'] for key, value in choices.items()},
                 "items": [itinerary_item(item) for item in items]}
-    return {**fields(trip, "id title destination start_date status source_plan_id version"),
+    return {**fields(trip, "id title destination start_date cover_url status source_plan_id version"),
             "walking_preferences": trip.walking_preferences or {},
             **({"budget_review": trip.budget_review or {}} if include_budget_review else {}),
             "created_at": trip.created_at.isoformat(), "updated_at": trip.updated_at.isoformat(),
@@ -395,6 +395,108 @@ def create_trip_once(body: TripCreateOnce, response: Response, db: Session = Dep
     # A distinct route makes old servers reject this operation rather than
     # silently ignoring request_id and performing an unprotected legacy create.
     return create_trip(body, response, db, user)
+
+
+class SnapshotDay(BaseModel):
+    theme: str = Field(default="", max_length=100)
+    items: list[ItemData] = Field(default_factory=list, max_length=200)
+
+
+class SnapshotPlace(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    address: str = Field(default="", max_length=300)
+    lng: float | None = Field(default=None, ge=-180, le=180)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    amap_id: str = Field(default="", max_length=100)
+    note: str = Field(default="", max_length=4000)
+    source: str = Field(default="", max_length=200)
+
+    @model_validator(mode="after")
+    def valid_place(self):
+        if not self.name.strip() or (self.lng is None) != (self.lat is None):
+            raise ValueError("地点名称或坐标不正确")
+        return self
+
+
+class SnapshotData(BaseModel):
+    title: str = Field(min_length=1, max_length=100)
+    destination: str = Field(default="", max_length=100)
+    start_date: date | None = None
+    cover_url: str = Field(default="", max_length=1000)
+    days: list[SnapshotDay] = Field(default_factory=list, max_length=30)
+    places: list[SnapshotPlace] = Field(default_factory=list, max_length=500)
+
+    @model_validator(mode="after")
+    def valid_data(self):
+        if not self.title.strip() or sum(len(day.items) for day in self.days) > 500:
+            raise ValueError("行程名称或地点数量不正确")
+        return self
+
+
+class SnapshotSave(BaseModel):
+    request_id: uuid.UUID
+    snapshot: SnapshotData
+    target_id: int | None = Field(default=None, gt=0)
+    version: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def target_version(self):
+        if (self.target_id is None) != (self.version is None):
+            raise ValueError("追加时需要目标行程和版本")
+        return self
+
+
+@router.post('/snapshot-save')
+def save_snapshot(body: SnapshotSave, response: Response, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Create or append all content in one transaction; the same request can be replayed."""
+    response.headers['Cache-Control'] = 'no-store'
+    digest = hashlib.sha256(json.dumps(body.model_dump(mode='json', exclude={'request_id'}), ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    def previous():
+        return db.query(TripCreationRequest).filter_by(user_id=user.id, request_id=str(body.request_id)).first()
+    def replay(saved):
+        if saved.payload_hash != digest:
+            raise HTTPException(409, '此次保存内容与之前提交的不一致')
+        if saved.trip_id is None:
+            raise HTTPException(410, '行程已不存在')
+        return _serialize(_trip(db, user, saved.trip_id))
+    saved = previous()
+    if saved:
+        return replay(saved)
+    data = body.snapshot
+    if body.target_id:
+        trip = _trip(db, user, body.target_id)
+        if len(trip.days) + len(data.days) > 30:
+            raise HTTPException(422, '一段旅行最多 30 天')
+        try:
+            _claim(db, trip, body.version)
+        except HTTPException:
+            db.rollback()
+            saved = previous()
+            if saved:
+                return replay(saved)
+            raise
+    else:
+        trip = Trip(user_id=user.id, title=data.title.strip(), destination=data.destination.strip(),
+                    start_date=data.start_date.isoformat() if data.start_date else None, cover_url=data.cover_url)
+        db.add(trip)
+    offset = len(trip.days)
+    days = data.days or ([] if body.target_id else [SnapshotDay()])
+    for index, source_day in enumerate(days, offset + 1):
+        day = TripDay(day_number=index, theme=source_day.theme)
+        day.items = [TripItem(sort_order=n, **item.model_dump()) for n, item in enumerate(source_day.items)]
+        trip.days.append(day)
+    trip.places.extend(TripPlace(**place.model_dump()) for place in data.places)
+    try:
+        db.flush()
+        db.add(TripCreationRequest(user_id=user.id, request_id=str(body.request_id), payload_hash=digest, trip_id=trip.id))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        saved = previous()
+        if not saved:
+            raise
+        return replay(saved)
+    return _serialize(_trip(db, user, trip.id))
 
 
 @router.post("/from-plan/{plan_id}", status_code=201)

@@ -71,6 +71,7 @@ class GuestSnapshot(BaseModel):
     title: str = Field(min_length=1, max_length=100)
     destination: str = Field(default="", max_length=100)
     start_date: date | None = None
+    cover_url: str = Field(default="", max_length=1000)
     status: Literal['planning', 'upcoming', 'completed'] = 'planning'
     days: list[GuestDay] = Field(min_length=1, max_length=30)
     places: list[GuestPlace] = Field(max_length=500)
@@ -115,6 +116,8 @@ def guest_import_capabilities(response: Response, user: User = Depends(get_curre
 def _digest(body):
     snapshot = body.trip.model_dump(mode='json')
     # Earlier imports hashed snapshots without this field; preserve idempotency for old trips.
+    if not snapshot['cover_url']:
+        snapshot.pop('cover_url')
     if not snapshot['reservations']:
         snapshot.pop('reservations')
     prefs = body.trip.walking_preferences
@@ -159,7 +162,7 @@ def import_guest(body: GuestImportIn, response: Response, db: Session = Depends(
         return _guest_result(body, user, _serialize(_trip(db, user, already.trip_id)))
     data = body.trip
     trip = Trip(user_id=user.id, title=data.title.strip(), destination=data.destination.strip(),
-                start_date=data.start_date.isoformat() if data.start_date else None, status=data.status,
+                start_date=data.start_date.isoformat() if data.start_date else None, cover_url=data.cover_url, status=data.status,
                 walking_preferences=data.walking_preferences.model_dump(exclude_defaults=True) if data.walking_preferences else {})
     for old_day in data.days:
         day = TripDay(day_number=old_day.day_number, theme=old_day.theme)

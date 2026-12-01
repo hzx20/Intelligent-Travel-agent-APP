@@ -1,6 +1,7 @@
 <script setup>
 import { reactive, ref, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useAuth } from './store/auth'
+import { useRoute } from 'vue-router'
 import TripEditDialog from './components/TripEditDialog.vue'
 
 const { user, showLogin, loginMode, restore, restoreError, restorePending, externalSessionChange, login, register, logout, openLogin } = useAuth()
@@ -8,6 +9,8 @@ const form = reactive({ username: '', nickname: '', password: '' })
 const err = ref('')
 const busy = ref(false)
 const menuOpen = ref(false) // 移动端汉堡菜单展开状态
+const route = useRoute()
+const plannerRoute = () => route.path === '/' || route.path.startsWith('/trips/')
 const navRoot=ref(null),siteLinks=ref(null),menuButton=ref(null)
 
 function closeMenu(restoreFocus=false) { menuOpen.value = false;if(restoreFocus===true)nextTick(()=>menuButton.value?.focus()) }
@@ -43,7 +46,7 @@ async function submit() {
 
 <template>
   <div :inert="busy">
-  <nav ref="navRoot" class="nav" aria-label="站点导航" @keydown.esc.prevent="closeMenu(true)" @focusout="leaveMenu">
+  <nav v-if="!plannerRoute()" ref="navRoot" class="nav" aria-label="站点导航" @keydown.esc.prevent="closeMenu(true)" @focusout="leaveMenu">
     <router-link to="/" class="logo" @click="closeMenu">🧭 旅行规划平台</router-link>
     <div id="site-links" ref="siteLinks" class="links" :class="{ open: menuOpen }">
       <router-link to="/" @click="closeMenu">我的旅行</router-link>
@@ -80,7 +83,7 @@ async function submit() {
   </div>
   <router-view />
 
-  <nav class="mobile-nav" aria-label="主要导航">
+  <nav v-if="!plannerRoute()" class="mobile-nav" aria-label="主要导航">
     <router-link to="/" @click="closeMenu"><span>⌂</span>旅行</router-link>
     <router-link to="/spots" @click="closeMenu"><span>⌕</span>探索</router-link>
     <router-link to="/trips/new" class="mobile-new" @click="closeMenu"><span>＋</span>创建</router-link>

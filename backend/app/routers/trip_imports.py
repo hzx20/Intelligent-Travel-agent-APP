@@ -18,10 +18,49 @@ from app.db.models import Guide, Spot, User
 from app.db.trip_models import TripPlace
 from app.routers.auth import get_current_user
 from app.routers.trips import ItemData, _claim, _serialize, _trip
-from app.services import trip_ai, trip_guide_import, guide_ocr, wikivoyage
+from app.services import trip_ai, trip_guide_import, guide_ocr, wikivoyage, note_import
 from app.services.supplier_http import SupplierError
 
 router = APIRouter(prefix="/api/trips", tags=["trip-guide-import"])
+
+
+class NotePreviewIn(BaseModel):
+    input: str = Field(min_length=1, max_length=12000)
+
+    @field_validator('input')
+    @classmethod
+    def nonblank(cls, value):
+        if not value.strip():
+            raise ValueError('请粘贴链接或正文')
+        return value
+
+
+_note_peers = TTLCache(maxsize=2048, ttl=60)
+_note_lock = threading.Lock()
+_note_capacity = threading.BoundedSemaphore(3)
+
+
+@router.post('/note-import/preview')
+def note_preview(body: NotePreviewIn, request: Request, response: Response):
+    peer = request.client.host if request.client else 'unknown'
+    with _note_lock:
+        now = time.monotonic()
+        recent = [stamp for stamp in _note_peers.get(peer, ()) if now - stamp < 60]
+        if len(recent) >= 10:
+            raise HTTPException(429, '解析请求较频繁，请稍后重试')
+        if not _note_capacity.acquire(blocking=False):
+            raise HTTPException(429, '解析服务繁忙，请稍后重试')
+        recent.append(now)
+        _note_peers[peer] = recent
+    try:
+        try:
+            result = note_import.preview(body.input)
+        except SupplierError as exc:
+            raise HTTPException(exc.status_code, str(exc)) from None
+    finally:
+        _note_capacity.release()
+    response.headers['Cache-Control'] = 'no-store'
+    return result
 
 
 def _visible_site_guides(db, user):

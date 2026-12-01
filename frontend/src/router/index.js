@@ -1,11 +1,16 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
 const routes = [
-  { path: '/', component: () => import('../views/TripsView.vue') },
+  { path: '/', component: () => import('../views/PlannerView.vue') },
   { path: '/inspiration', component: () => import('../views/HomeView.vue') },
   { path: '/travel-data', component: () => import('../views/TravelDataView.vue') },
-  { path: '/trips/new', component: () => import('../views/TripCreateView.vue') },
-  { path: '/trips/:id', component: () => import('../views/TripDetailView.vue') },
+  { path: '/trips/new', component: () => import('../views/PlannerView.vue') },
+  { path: '/trips/recommendations', component: () => import('../views/PlannerView.vue') },
+  { path: '/trips/featured/:id', component: () => import('../views/PlannerView.vue') },
+  { path: '/trips/draft', component: () => import('../views/PlannerView.vue') },
+  { path: '/trips/local-management', component: () => import('../views/LocalTripManagementView.vue') },
+  { path: '/trips/:id/workspace', component: () => import('../views/TripDetailView.vue') },
+  { path: '/trips/:id', component: () => import('../views/PlannerView.vue'), beforeEnter: to => to.query.panel || to.query.guide ? { path: `/trips/${to.params.id}/workspace`, query: to.query, hash: to.hash } : true },
   { path: '/share', component: () => import('../views/TripSharedView.vue'), props: { mode: 'view' } },
   { path: '/invite', component: () => import('../views/TripSharedView.vue'), props: { mode: 'edit' } },
   { path: '/spots', component: () => import('../views/SpotsView.vue') },

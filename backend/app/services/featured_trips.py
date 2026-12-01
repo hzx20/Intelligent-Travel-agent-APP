@@ -1,0 +1,69 @@
+"""Curated, read-only itineraries. Counts always derive from the day data."""
+from copy import deepcopy
+
+
+def place(name, lng, lat, time='', note='', kind='景点'):
+    return {'name': name, 'kind': kind, 'start_time': time, 'note': note,
+            'lng': lng, 'lat': lat, 'address': '', 'duration_min': None,
+            'activity': '', 'source': '精选行程', 'amap_id': ''}
+
+
+def day(number, theme, *items):
+    return {'day_number': number, 'theme': theme, 'items': list(items)}
+
+
+# Coordinates are approximate and intended for a route overview, not navigation.
+TRIPS = [
+    {'id': 'qinghai-xining-3', 'title': '西宁与青海湖｜3日游', 'destination': '青海省',
+     'aliases': ['青海', '西宁'], 'theme': '山水秘境',
+     'description': '从西宁出发，走过高原湖泊与藏传佛教文化地标。高原旅行请根据身体状况调整节奏。',
+     'cover_url': 'https://images.unsplash.com/photo-1470770841072-f978cf4d019e?auto=format&fit=crop&w=1200&q=80',
+     'days': [
+         day(1, '西宁初见', place('青海省博物馆',101.754,36.637,'09:30'), place('东关清真大寺',101.802,36.617,'14:00'), place('莫家街',101.783,36.619,'17:00',kind='美食')),
+         day(2, '高原湖光', place('日月山',101.104,36.508,'09:00'), place('青海湖二郎剑景区',100.681,36.589,'11:30'), place('茶卡盐湖',99.080,36.791,'16:00')),
+         day(3, '宗教与城市', place('塔尔寺',101.568,36.487,'09:00'), place('西宁人民公园',101.753,36.636,'15:00')),
+     ]},
+    {'id': 'qinghai-lakes-4', 'title': '青海湖与柴达木｜4日环游', 'destination': '青海省',
+     'aliases': ['青海', '西宁', '海西'], 'theme': '山水秘境',
+     'description': '沿青海湖、盐湖与柴达木盆地前行，体验不同颜色的高原风景。',
+     'cover_url': 'https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?auto=format&fit=crop&w=1200&q=80',
+     'days': [
+         day(1, '青海湖', place('西宁',101.778,36.617,'08:00',kind='交通'), place('青海湖二郎剑景区',100.681,36.589,'11:30'), place('黑马河',99.778,36.722,'16:30')),
+         day(2, '盐湖与荒漠', place('茶卡盐湖',99.080,36.791,'09:00'), place('德令哈',97.370,37.374,'16:30',kind='地点')),
+         day(3, '柴达木色彩', place('翡翠湖',95.447,37.753,'09:00'), place('大柴旦镇',95.364,37.851,'17:00',kind='地点')),
+         day(4, '返程', place('德令哈',97.370,37.374,'09:00',kind='交通'), place('西宁',101.778,36.617,'17:00',kind='交通')),
+     ]},
+    {'id': 'hangzhou-west-lake-2', 'title': '杭州湖山漫游｜2日游', 'destination': '杭州市',
+     'aliases': ['杭州', '浙江'], 'theme': '城市漫游',
+     'description': '以西湖与茶山为线索，慢慢走过杭州的湖光与人文。',
+     'cover_url': 'https://images.unsplash.com/photo-1547981609-4b6bfe67ca0b?auto=format&fit=crop&w=1200&q=80',
+     'days': [
+         day(1, '西湖', place('断桥残雪',120.148,30.259,'09:00'), place('白堤',120.140,30.256,'10:00'), place('苏堤',120.133,30.242,'14:00'), place('雷峰塔',120.148,30.231,'16:00')),
+         day(2, '山寺茶香', place('灵隐寺',120.102,30.240,'09:00'), place('龙井村',120.111,30.205,'14:00'), place('河坊街',120.172,30.243,'18:00',kind='美食')),
+     ]},
+    {'id': 'chengdu-city-2', 'title': '成都慢生活｜2日游', 'destination': '成都市',
+     'aliases': ['成都', '四川'], 'theme': '城市漫游',
+     'description': '看熊猫、逛老街，在公园与茶馆里感受成都的悠闲。',
+     'cover_url': 'https://aos-comment.amap.com/B001C7WE5S/comment/content_media_external_file_40545_1767501720604_43994986.jpg',
+     'days': [
+         day(1, '熊猫与街巷', place('成都大熊猫繁育研究基地',104.148,30.732,'09:00'), place('文殊院',104.072,30.679,'14:00'), place('宽窄巷子',104.055,30.671,'16:30')),
+         day(2, '公园与老成都', place('人民公园',104.057,30.662,'09:30'), place('武侯祠',104.048,30.646,'14:00'), place('锦里',104.052,30.646,'16:00')),
+     ]},
+]
+
+
+def summary(trip):
+    return {**{k: deepcopy(v) for k, v in trip.items() if k not in ('days', 'aliases')},
+            'day_count': len(trip['days']),
+            'place_count': sum(len(day['items']) for day in trip['days'])}
+
+
+def list_trips(destination=''):
+    query = destination.strip().casefold()
+    return [summary(t) for t in TRIPS if not query or any(query in a.casefold() or a.casefold() in query
+            for a in [t['destination'], *t['aliases']])]
+
+
+def get_trip(trip_id):
+    trip = next((t for t in TRIPS if t['id'] == trip_id), None)
+    return {**summary(trip), 'days': deepcopy(trip['days'])} if trip else None

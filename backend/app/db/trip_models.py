@@ -15,6 +15,7 @@ class Trip(Base):
     title: Mapped[str] = mapped_column(String(100))
     destination: Mapped[str] = mapped_column(String(100), default="")
     start_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    cover_url: Mapped[str] = mapped_column(String(1000), default="", server_default="", nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="planning")
     walking_preferences: Mapped[dict] = mapped_column(JSON, default=dict, server_default='{}', nullable=False)
     budget_review: Mapped[dict] = mapped_column(JSON, default=dict, server_default='{}', nullable=False)

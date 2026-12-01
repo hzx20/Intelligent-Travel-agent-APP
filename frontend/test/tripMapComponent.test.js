@@ -5,10 +5,10 @@ import {parse,compileScript} from '@vue/compiler-sfc'
 import {createRenderer,createVNode,nextTick} from 'vue'
 const tick=async()=>{await nextTick();await new Promise(r=>setImmediate(r));await nextTick()}
 async function mountMap(initial,load,{autoComplete=true}={}){
-  const maps=[],markers=[]
+  const maps=[],markers=[],polylines=[]
   class Map {constructor(el,options){this.options=options;this.fits=0;this.center=null;this.destroyed=false;this.events={};maps.push(this)}on(name,handler){this.events[name]=handler;if(name==='complete'&&autoComplete)queueMicrotask(()=>this.events.complete?.())}off(name,handler){if(this.events[name]===handler)delete this.events[name]}fire(name){this.events[name]?.()}add(){}remove(){}setFitView(){this.fits++}setCenter(p){this.center=p}destroy(){this.destroyed=true}}
   class Marker {constructor(options){this.options=options;markers.push(this)}on(name,handler){this[name]=handler}}
-  const sdk={Map,Marker,Polyline:class{}},ctx={load:load||(()=>Promise.resolve(sdk))};globalThis.__mapTest=ctx
+  const sdk={Map,Marker,Polyline:class{constructor(options){this.options=options;polylines.push(this)}}},ctx={load:load||(()=>Promise.resolve(sdk))};globalThis.__mapTest=ctx
   const url=new URL('../src/components/TripMap.vue',import.meta.url),{descriptor}=parse(await readFile(url,'utf8'))
   const code=compileScript(descriptor,{id:'trip-map-test'}).content
     .replace(/from ['"]vue['"]/g,`from ${JSON.stringify(import.meta.resolve('vue'))}`)
@@ -17,10 +17,15 @@ async function mountMap(initial,load,{autoComplete=true}={}){
   const {default:c}=await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}#${Math.random()}`);c.render=()=>null
   const r=createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode:()=>null,nextSibling:()=>null,createText:()=>({}),setText(){},createElement:()=>({}),setElementText(){},patchProp(){}}),root={},props={...initial}
   let node=createVNode(c,{...props});r.render(node,root);await tick()
-  return {sdk,maps,markers,state:node.component.setupState,async update(p){Object.assign(props,p);node=createVNode(c,{...props});r.render(node,root);await tick()},unmount(){r.render(null,root)}}
+  return {sdk,maps,markers,polylines,state:node.component.setupState,async update(p){Object.assign(props,p);node=createVNode(c,{...props});r.render(node,root);await tick()},unmount(){r.render(null,root)}}
 }
 test('地图工作区可见性与视角生命周期',async t=>{
   const items=[{id:1,name:'甲',lng:120,lat:30},{id:2,name:'乙',lng:121,lat:31}]
+  await t.test('总览分天连接地点，不跨天连线',async()=>{
+    const all=[...items,{id:3,name:'丙',lng:122,lat:32},{id:4,name:'丁',lng:123,lat:33}]
+    const m=await mountMap({items:all,connectGroups:[all.slice(0,2),all.slice(2)]})
+    try{assert.equal(m.polylines.length,2);assert.deepEqual(m.polylines.map(p=>p.options.path),[[[120,30],[121,31]],[[122,32],[123,33]]]);assert.notEqual(m.polylines[0].options.strokeColor,m.polylines[1].options.strokeColor)}finally{m.unmount()}
+  })
   await t.test('隐藏时不构造，首次显示构造一次，重复显示保留手动视角',async()=>{
     const m=await mountMap({items,active:false,selectedId:1})
     try{assert.equal(m.maps.length,0);await m.update({active:true});assert.equal(m.maps.length,1);const map=m.maps[0];assert.equal(map.options.resizeEnable,true);map.center=[122,32];const fits=map.fits;await m.update({active:false});await m.update({active:true});assert.equal(m.maps.length,1);assert.deepEqual(map.center,[122,32]);assert.equal(map.fits,fits)}finally{m.unmount()}

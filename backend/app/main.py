@@ -21,6 +21,7 @@ from app.core import metrics
 from app.db.database import init_db
 from app.routers.admin import router as admin_router
 from app.routers.auth import router as auth_router
+from app.routers.catalog import router as catalog_router
 from app.routers.channel_inventory import router as channel_inventory_router
 from app.routers.travel_data import router as travel_data_router
 from app.routers.guides import router as guides_router
@@ -69,6 +70,7 @@ if os.environ.get('TRAVEL_SHARED_LIMITS', '').lower() in ('1', 'true', 'yes'):
 # v0.5：启动时建库建表（幂等），并挂载用户系统路由
 init_db()
 app.include_router(auth_router)
+app.include_router(catalog_router)
 app.include_router(spots_router)
 app.include_router(guides_router)
 app.include_router(map_router)

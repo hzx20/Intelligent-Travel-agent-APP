@@ -81,6 +81,7 @@ def test_legacy_import_hash_compatible_with_empty_reservations(client):
     first = c.post('/api/trips/import-guest', headers=owner, json=body)
     assert first.status_code == 200
     previous_snapshot = GuestSnapshot.model_validate(body['trip']).model_dump(mode='json')
+    previous_snapshot.pop('cover_url')
     previous_snapshot.pop('reservations')
     previous_snapshot.pop('walking_preferences')
     for day in previous_snapshot['days']:
@@ -129,4 +130,18 @@ def test_import_remaps_adopted_legs_and_rejects_changed_or_invalid_snapshot(clie
     checked = c.post(path+'/check', headers=owner, json=body)
     assert checked.json()['trip']['days'][0] == result
     day['route_preferences'] = {'0:2': 'driving'}
+    assert c.post(path, headers=owner, json=body).status_code == 409
+
+
+def test_guest_cover_is_copied_and_bound_to_snapshot(client):
+    c, _ = client
+    owner = account(c, 'guest_cover')
+    body = sample()
+    body['trip']['cover_url'] = 'https://example.com/cover.jpg'
+    path = '/api/trips/import-guest'
+    first = c.post(path, headers=owner, json=body)
+    assert first.status_code == 200, first.text
+    assert first.json()['trip']['cover_url'] == body['trip']['cover_url']
+    assert c.post(path, headers=owner, json=body).json()['already_imported']
+    body['trip']['cover_url'] = 'https://example.com/other.jpg'
     assert c.post(path, headers=owner, json=body).status_code == 409
