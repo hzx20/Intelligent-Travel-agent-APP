@@ -72,7 +72,7 @@ def _prepared_link(value):
 
 
 def _owner_trip(db, user, trip_id):
-    trip = db.query(Trip).filter(Trip.id == trip_id, Trip.user_id == user.id).first()
+    trip = db.query(Trip).filter(Trip.id == trip_id, Trip.user_id == user.id, Trip.status != 'deleted').first()
     if not trip:
         raise HTTPException(404, '旅行不存在或无权管理分享')
     return trip
@@ -195,7 +195,7 @@ def remove_member(trip_id: int, member_id: int, db: Session = Depends(get_db), u
 def view_shared(body: TokenIn, response: Response, db: Session = Depends(get_db)):
     link = _valid_link(db, body.token, 'view')
     trip = (db.query(Trip).options(selectinload(Trip.days).selectinload(TripDay.items))
-            .filter(Trip.id == link.trip_id).first())
+            .filter(Trip.id == link.trip_id, Trip.status != 'deleted').first())
     if not trip:
         raise HTTPException(404, '链接无效、已撤销或已过期')
     response.headers['Cache-Control'] = 'no-store'
@@ -224,7 +224,7 @@ def accept_invitation(body: TokenIn, response: Response, db: Session = Depends(g
         raise HTTPException(404, '链接无效、已撤销或已过期')
     link = db.query(TripShareLink).filter_by(token_hash=token_hash).one()
     trip = db.get(Trip, link.trip_id)
-    if trip is None:
+    if trip is None or trip.status == 'deleted':
         raise HTTPException(404, '链接无效、已撤销或已过期')
     if trip.user_id != user.id:
         member = db.query(TripMember).filter_by(trip_id=trip.id, user_id=user.id).first()
@@ -251,7 +251,7 @@ def invitation_status(body: TokenIn, response: Response, db: Session = Depends(g
     private_headers = {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}
     link = db.query(TripShareLink).filter_by(token_hash=_hash(body.token), mode='edit').first()
     trip = db.get(Trip, link.trip_id) if link else None
-    if trip is None:
+    if trip is None or trip.status == 'deleted':
         raise HTTPException(404, '链接无效、已撤销或已过期', headers=private_headers)
     member = db.query(TripMember).filter_by(trip_id=trip.id, user_id=user.id).first()
     response.headers['Cache-Control'] = 'no-store'

@@ -1,18 +1,24 @@
 """Curated, read-only itineraries. Counts always derive from the day data."""
 from copy import deepcopy
 
+from app.services.featured_places import MAP_POINTS, PLACES, driving_point_for
+
 
 def place(name, lng, lat, time='', note='', kind='景点'):
+    profile = PLACES[name]
+    point = MAP_POINTS.get(name)
+    amap_id = point.amap_id if point else ''
     return {'name': name, 'kind': kind, 'start_time': time, 'note': note,
-            'lng': lng, 'lat': lat, 'address': '', 'duration_min': None,
-            'activity': '', 'source': '精选行程', 'amap_id': ''}
+            'lng': point.lng if point else lng, 'lat': point.lat if point else lat,
+            **profile._asdict(), 'activity': profile.highlight,
+            'source': '精选行程', 'amap_id': amap_id, 'driving_point': driving_point_for(amap_id)}
 
 
 def day(number, theme, *items):
     return {'day_number': number, 'theme': theme, 'items': list(items)}
 
 
-# Coordinates are approximate and intended for a route overview, not navigation.
+# Unverified coordinates are approximate and used only on the overview map.
 TRIPS = [
     {'id': 'qinghai-xining-3', 'title': '西宁与青海湖｜3日游', 'destination': '青海省',
      'aliases': ['青海', '西宁'], 'theme': '山水秘境',
@@ -54,6 +60,7 @@ TRIPS = [
 
 def summary(trip):
     return {**{k: deepcopy(v) for k, v in trip.items() if k not in ('days', 'aliases')},
+            'weather_cities': list(dict.fromkeys(item['weather_city'] for day in trip['days'] for item in day['items'])),
             'day_count': len(trip['days']),
             'place_count': sum(len(day['items']) for day in trip['days'])}
 
@@ -67,3 +74,19 @@ def list_trips(destination=''):
 def get_trip(trip_id):
     trip = next((t for t in TRIPS if t['id'] == trip_id), None)
     return {**summary(trip), 'days': deepcopy(trip['days'])} if trip else None
+
+
+def place_profile(destination, name):
+    """Limit name matches to this catalog destination or the stop's own city."""
+    name = name.strip()
+    destination = destination.strip().removesuffix('市').removesuffix('县').removesuffix('省')
+    profile = PLACES.get(name)
+    if not destination or not profile:
+        return None
+    in_catalog = any(trip['destination'].rstrip('省市') == destination and
+                     any(item['name'] == name for day in trip['days'] for item in day['items'])
+                     for trip in TRIPS)
+    if not in_catalog and destination != profile.weather_city:
+        return None
+    point = MAP_POINTS.get(name)
+    return {**profile._asdict(), 'driving_point': driving_point_for(point.amap_id) if point else None}

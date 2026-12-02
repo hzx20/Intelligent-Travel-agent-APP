@@ -1,5 +1,6 @@
 /** Local-only trips. Importing into an account is an explicit, non-destructive copy. */
 import { hasRouteCoordinates, isRouteMode, routeLegKey, routePairs, routePoint } from '../utils/tripRouteSummary.js'
+import { dateWindowFits } from '../utils/tripDates.js'
 
 const PREFIX = 'travel.guest.trip.v1.'
 const SCHEMA = 1
@@ -59,6 +60,25 @@ function dateOrNull(value) {
 function integer(value, label, min, max) {
   if (!Number.isInteger(value) || value < min || value > max) fail(`${label}不正确`)
   return value
+}
+function dateSelection(input, count) {
+  const mode = input.date_mode ?? (input.start_date ? 'specific' : 'flexible')
+  if (!['specific', 'flexible'].includes(mode)) fail('日期模式不正确')
+  const start = dateOrNull(input.start_date)
+  const from = dateOrNull(input.flexible_start), to = dateOrNull(input.flexible_end)
+  const kind = input.flexible_kind ?? null
+  if (mode === 'specific') {
+    if (!start || from || to || kind) fail('请选择出发日期')
+    return { date_mode: mode, start_date: start, flexible_start: null, flexible_end: null, flexible_kind: null }
+  }
+  if (start || ![null, 'week', 'month', 'range'].includes(kind) || Boolean(kind) !== Boolean(from && to) || Boolean(from) !== Boolean(to)) fail('出行时段不正确')
+  if (!dateWindowFits(from, to, count)) fail('所选时段不足以容纳全部行程天数，请调整日期或天数')
+  return { date_mode: mode, start_date: null, flexible_start: from, flexible_end: to, flexible_kind: kind }
+}
+function assertWindowFits(trip, count) {
+  if (trip.date_mode === 'flexible' && !dateWindowFits(trip.flexible_start, trip.flexible_end, count)) {
+    fail('所选时段不足以容纳全部行程天数，请先调整日期')
+  }
 }
 function coordinates(data) {
   const lng = data.lng ?? null, lat = data.lat ?? null
@@ -165,7 +185,7 @@ export function createGuestTrips(options = {}) {
     if (!isGuestTripId(id)) fail('本地旅行标识不正确', 404)
     return PREFIX + id
   }
-  const read = id => {
+  const read = (id, { skipDeleted = false } = {}) => {
     let raw
     try { raw = storage().getItem(key(id)) } catch (error) {
       if (error instanceof GuestTripError) throw error
@@ -174,6 +194,10 @@ export function createGuestTrips(options = {}) {
     if (raw === null) fail('本地旅行不存在', 404)
     let record
     try { record = JSON.parse(raw) } catch { fail('本地旅行数据无法读取，请勿清除浏览器数据', 500) }
+    if (record?.schema === SCHEMA && record.deleted === true) {
+      if (skipDeleted) return null
+      fail('本机行程已删除', 410)
+    }
     if (!record || record.schema !== SCHEMA || !record.trip || record.trip.id !== id || !Array.isArray(record.trip.days) || !Array.isArray(record.trip.places) || !Number.isInteger(record.trip.version) || !Number.isInteger(record.nextId) || !Array.isArray(record.migrations)) {
       fail('本地旅行数据格式异常，请勿清除浏览器数据', 500)
     }
@@ -248,21 +272,31 @@ export function createGuestTrips(options = {}) {
           if (candidate?.startsWith(PREFIX)) ids.push(candidate.slice(PREFIX.length))
         }
       } catch { throw new GuestTripError('读取本地旅行列表失败', 503) }
-      const items = ids.map(id => copy(read(id).trip))
+      const items = ids.map(id => read(id, { skipDeleted: true })).filter(Boolean).map(record => copy(record.trip))
       items.sort((a, b) => b.updated_at.localeCompare(a.updated_at) || a.id.localeCompare(b.id))
       return { items }
     },
     async get(id) { return copy(read(id).trip) },
+    async deleteTrip(id, { version }) {
+      return locked(id, () => {
+        const record = read(id, { skipDeleted: true })
+        if (!record) return
+        if (record.trip.version !== version) fail('行程已在其他页面更新，请刷新后重试', 409)
+        // The snapshot request ID determines this key. Erase the contents but
+        // reserve the key so replaying an old save cannot recreate the trip.
+        write(id, { schema: SCHEMA, deleted: true })
+      })
+    },
     async saveSnapshot({ requestId, snapshot, targetId = null, version = null }) {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) fail('保存标识不正确')
       const title = text(snapshot.title, '旅行名称', 100, { required: true }).trim()
       const destination = text(snapshot.destination ?? '', '目的地', 100).trim()
-      const startDate = dateOrNull(snapshot.start_date)
       const cover = text(snapshot.cover_url ?? '', '封面', 1000)
       if (!Array.isArray(snapshot.days) || snapshot.days.length > 30 || !Array.isArray(snapshot.places) || snapshot.places.length > 500) fail('行程内容不正确')
       const days = snapshot.days.map(day => ({ theme: text(day.theme ?? '', '每日主题', 100), items: (day.items || []).map(itemFields) }))
       if (days.some(day => day.items.length > 200) || days.reduce((n, day) => n + day.items.length, 0) > 500) fail('行程项目过多')
       const places = snapshot.places.map(placeFields)
+      const dates = dateSelection(snapshot, Math.max(1, days.length))
       const payload = JSON.stringify({ snapshot, targetId, version })
       const id = targetId || `guest-${requestId}`
       return locked(id, () => {
@@ -271,6 +305,7 @@ export function createGuestTrips(options = {}) {
           if (saved) { if (saved !== payload) fail('此次保存内容与之前提交的不一致', 409); return copy(record.trip) }
           if (record.trip.version !== version) fail('行程已在其他页面更新，请刷新后重试', 409)
           if (record.trip.days.length + days.length > 30) fail('一段旅行最多 30 天')
+          assertWindowFits(record.trip, record.trip.days.length + days.length)
           for (const day of days) record.trip.days.push({ id: record.nextId++, day_number: record.trip.days.length + 1, theme: day.theme, items: day.items.map((item, index) => ({ id: record.nextId++, sort_order: index, ...item })) })
           record.trip.places.push(...places.map(place => ({ id: record.nextId++, ...place })))
           record.trip.version++; record.trip.updated_at = clock()
@@ -284,7 +319,7 @@ export function createGuestTrips(options = {}) {
           return copy(record.trip)
         }
         const now = clock(), record = { schema: SCHEMA, nextId: 1, migrations: [], snapshot_requests: { [requestId]: payload }, trip: {
-          id, title, destination, start_date: startDate, cover_url: cover, status: 'planning', source_plan_id: null,
+          id, title, destination, ...dates, cover_url: cover, status: 'planning', source_plan_id: null,
           version: 1, created_at: now, updated_at: now, days: [], places: [], reservations: [],
         } }
         for (const day of (days.length ? days : [{ theme: '', items: [] }])) record.trip.days.push({ id: record.nextId++, day_number: record.trip.days.length + 1, theme: day.theme, items: day.items.map((item, index) => ({ id: record.nextId++, sort_order: index, ...item })) })
@@ -318,7 +353,10 @@ export function createGuestTrips(options = {}) {
       const updates = {}
       if ('title' in input) updates.title = text(input.title, '旅行名称', 100, { required: true }).trim()
       if ('destination' in input) updates.destination = text(input.destination, '目的地', 100)
-      if ('start_date' in input) updates.start_date = dateOrNull(input.start_date)
+      if ('start_date' in input) {
+        const start = dateOrNull(input.start_date)
+        Object.assign(updates, { start_date: start, date_mode: start ? 'specific' : 'flexible', flexible_start: null, flexible_end: null, flexible_kind: null })
+      }
       if ('walking_preferences' in input) updates.walking_preferences = walkingPreferences(input.walking_preferences)
       if ('status' in input) {
         if (!STATUS.has(input.status)) fail('旅行状态不正确')
@@ -329,7 +367,20 @@ export function createGuestTrips(options = {}) {
     async addDay(id, input) {
       return change(id, input.version, record => {
         if (record.trip.days.length >= 30) fail('一段旅行最多 30 天')
+        assertWindowFits(record.trip, record.trip.days.length + 1)
         record.trip.days.push({ id: record.nextId++, day_number: record.trip.days.length + 1, theme: '', items: [] })
+      })
+    },
+    async updateDates(id, input) {
+      const count = integer(input.day_count, '旅行天数', 1, 30)
+      const dates = dateSelection(input, count)
+      return change(id, input.version, record => {
+        const days = record.trip.days
+        const blocked = days.slice(count).filter(day => day.items.length || day.theme.trim())
+        if (blocked.length) fail(`第 ${blocked.map(day => day.day_number).join('、')} 天已有安排或主题，请先处理`, 409)
+        days.splice(count)
+        while (days.length < count) days.push({ id: record.nextId++, day_number: days.length + 1, theme: '', items: [] })
+        Object.assign(record.trip, dates)
       })
     },
     async updateDay(id, dayId, input) {

@@ -9,14 +9,17 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import exists, or_, update
+from sqlalchemy import delete, exists, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.db.database import get_db, SessionLocal
 from app.db.models import AiPlan, User, now_local
-from app.db.trip_models import Trip, TripDay, TripItem, TripPlace, TripProposal, TripAiJob, TripCreationRequest
-from app.db.sharing_models import TripMember
+from app.db.trip_models import Trip, TripDay, TripItem, TripPlace, TripProposal, TripAiJob, TripCreationRequest, PlanTripConversion
+from app.db.sharing_models import TripMember, TripShareLink
+from app.db.reservation_models import TripReservation
+from app.db.trip_expense_models import TripExpense
+from app.db.footprint_models import TripFootprint, FootprintPhoto
 from app.routers.auth import get_current_user
 from app.services import route_preferences, trip_ai, trip_budget, trip_routes
 from app.services.plan_schedule import place_name, trip_start_date
@@ -47,6 +50,39 @@ class TripPatch(Versioned):
     start_date: date | None = None
     status: Literal["planning", "upcoming", "completed"] | None = None
     walking_preferences: WalkingPreferences | None = None
+
+
+def _validate_date_selection(mode, start_date, flexible_kind, flexible_start, flexible_end, day_count):
+    mode = mode or ('specific' if start_date else 'flexible')
+    if mode == 'specific':
+        if not start_date or any((flexible_kind, flexible_start, flexible_end)):
+            raise ValueError('具体日期需要出发日，不能同时选择灵活日期')
+    elif mode == 'flexible':
+        if start_date:
+            raise ValueError('灵活日期不能同时指定出发日')
+        values = (flexible_kind, flexible_start, flexible_end)
+        if any(values) and not all(values):
+            raise ValueError('请选择完整的灵活日期范围')
+        if flexible_start and (flexible_end - flexible_start).days + 1 < day_count:
+            raise ValueError('选择的日期范围不足以容纳全部行程天数')
+    else:
+        raise ValueError('日期模式不正确')
+    return mode
+
+
+class TripDates(Versioned):
+    date_mode: Literal['specific', 'flexible']
+    start_date: date | None = None
+    flexible_kind: Literal['week', 'month', 'range'] | None = None
+    flexible_start: date | None = None
+    flexible_end: date | None = None
+    day_count: int = Field(ge=1, le=30)
+
+    @model_validator(mode='after')
+    def valid_dates(self):
+        _validate_date_selection(self.date_mode, self.start_date, self.flexible_kind,
+                                 self.flexible_start, self.flexible_end, self.day_count)
+        return self
 
 
 class DayPatch(Versioned):
@@ -267,9 +303,10 @@ def _trip(db: Session, user: User, trip_id: int) -> Trip:
 
 
 def _accessible(user_id: int):
-    return or_(Trip.user_id == user_id,
-               exists().where(TripMember.trip_id == Trip.id, TripMember.user_id == user_id,
-                              TripMember.role == 'editor'))
+    return (Trip.status != 'deleted') & or_(
+        Trip.user_id == user_id,
+        exists().where(TripMember.trip_id == Trip.id, TripMember.user_id == user_id, TripMember.role == 'editor'),
+    )
 
 
 def _claim(db: Session, trip: Trip, version: int):
@@ -279,6 +316,14 @@ def _claim(db: Session, trip: Trip, version: int):
     if result.rowcount != 1:
         raise HTTPException(409, "行程已在其他页面更新，请刷新后重试")
     db.expire(trip, ["version", "updated_at"])
+
+
+def _check_flexible_capacity(trip: Trip, day_count: int):
+    if trip.flexible_start and trip.flexible_end:
+        start = date.fromisoformat(trip.flexible_start)
+        end = date.fromisoformat(trip.flexible_end)
+        if (end - start).days + 1 < day_count:
+            raise HTTPException(422, '选择的日期范围不足以容纳全部行程天数，请先调整日期范围')
 
 
 def _day(trip: Trip, day_id: int) -> TripDay:
@@ -327,7 +372,8 @@ def _serialize(trip: Trip, *, include_location_candidates=True, include_budget_r
         return {**fields(day, "id day_number theme"),
                 "route_preferences": {key: value['mode'] for key, value in choices.items()},
                 "items": [itinerary_item(item) for item in items]}
-    return {**fields(trip, "id title destination start_date cover_url status source_plan_id version"),
+    return {**fields(trip, "id title destination start_date flexible_kind flexible_start flexible_end cover_url status source_plan_id version"),
+            "date_mode": trip.date_mode or ('specific' if trip.start_date else 'flexible'),
             "walking_preferences": trip.walking_preferences or {},
             **({"budget_review": trip.budget_review or {}} if include_budget_review else {}),
             "created_at": trip.created_at.isoformat(), "updated_at": trip.updated_at.isoformat(),
@@ -340,7 +386,34 @@ def list_trips(response: Response, db: Session = Depends(get_db), user: User = D
     response.headers['Cache-Control'] = 'no-store'
     rows = (db.query(Trip).options(selectinload(Trip.days).selectinload(TripDay.items), selectinload(Trip.places))
             .filter(_accessible(user.id)).order_by(Trip.updated_at.desc(), Trip.id.desc()).all())
-    return {"items": [_serialize(t, include_budget_review=False) for t in rows]}
+    return {"items": [{**_serialize(t, include_budget_review=False), 'can_delete': t.user_id == user.id} for t in rows]}
+
+
+@router.post('/{trip_id}/delete', status_code=204)
+def delete_trip(trip_id: int, body: Versioned, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    trip = db.get(Trip, trip_id)
+    if trip is None or trip.user_id != user.id:
+        raise HTTPException(404, '旅行不存在或无权删除')
+    if trip.status != 'deleted':
+        _claim(db, trip, body.version)
+        # Keep the numeric identity reserved, including on SQLite databases that
+        # reuse row IDs, so stale links and saved copy requests cannot target a new trip.
+        trip.status = 'deleted'
+        trip.title = trip.destination = trip.cover_url = ''
+        trip.start_date = None
+        trip.date_mode = trip.flexible_kind = trip.flexible_start = trip.flexible_end = None
+        trip.walking_preferences = {}
+        trip.budget_review = {}
+        footprint_ids = select(TripFootprint.id).where(TripFootprint.trip_id == trip_id)
+        db.execute(delete(FootprintPhoto).where(FootprintPhoto.footprint_id.in_(footprint_ids)))
+        for model in (TripFootprint, TripReservation, TripExpense, TripAiJob, TripProposal, TripMember, TripShareLink):
+            db.execute(delete(model).where(model.trip_id == trip_id))
+        trip.days.clear()
+        trip.places.clear()
+        for receipt in (TripCreationRequest, PlanTripConversion):
+            db.execute(update(receipt).where(receipt.trip_id == trip_id).values(trip_id=None))
+        db.commit()
+    return Response(status_code=204, headers={'Cache-Control': 'no-store'})
 
 
 @router.get('/create-capabilities')
@@ -422,6 +495,10 @@ class SnapshotData(BaseModel):
     title: str = Field(min_length=1, max_length=100)
     destination: str = Field(default="", max_length=100)
     start_date: date | None = None
+    date_mode: Literal['specific', 'flexible'] | None = None
+    flexible_kind: Literal['week', 'month', 'range'] | None = None
+    flexible_start: date | None = None
+    flexible_end: date | None = None
     cover_url: str = Field(default="", max_length=1000)
     days: list[SnapshotDay] = Field(default_factory=list, max_length=30)
     places: list[SnapshotPlace] = Field(default_factory=list, max_length=500)
@@ -430,6 +507,8 @@ class SnapshotData(BaseModel):
     def valid_data(self):
         if not self.title.strip() or sum(len(day.items) for day in self.days) > 500:
             raise ValueError("行程名称或地点数量不正确")
+        _validate_date_selection(self.date_mode, self.start_date, self.flexible_kind,
+                                 self.flexible_start, self.flexible_end, max(1, len(self.days)))
         return self
 
 
@@ -450,7 +529,14 @@ class SnapshotSave(BaseModel):
 def save_snapshot(body: SnapshotSave, response: Response, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Create or append all content in one transaction; the same request can be replayed."""
     response.headers['Cache-Control'] = 'no-store'
-    digest = hashlib.sha256(json.dumps(body.model_dump(mode='json', exclude={'request_id'}), ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    payload = body.model_dump(mode='json', exclude={'request_id'})
+    snapshot = payload['snapshot']
+    if not snapshot['flexible_kind']:
+        for key in ('date_mode', 'flexible_kind', 'flexible_start', 'flexible_end'):
+            snapshot.pop(key)
+    else:
+        snapshot['date_mode'] = 'flexible'
+    digest = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     def previous():
         return db.query(TripCreationRequest).filter_by(user_id=user.id, request_id=str(body.request_id)).first()
     def replay(saved):
@@ -467,6 +553,7 @@ def save_snapshot(body: SnapshotSave, response: Response, db: Session = Depends(
         trip = _trip(db, user, body.target_id)
         if len(trip.days) + len(data.days) > 30:
             raise HTTPException(422, '一段旅行最多 30 天')
+        _check_flexible_capacity(trip, len(trip.days) + len(data.days))
         try:
             _claim(db, trip, body.version)
         except HTTPException:
@@ -477,7 +564,10 @@ def save_snapshot(body: SnapshotSave, response: Response, db: Session = Depends(
             raise
     else:
         trip = Trip(user_id=user.id, title=data.title.strip(), destination=data.destination.strip(),
-                    start_date=data.start_date.isoformat() if data.start_date else None, cover_url=data.cover_url)
+                    start_date=data.start_date.isoformat() if data.start_date else None, cover_url=data.cover_url,
+                    date_mode=data.date_mode, flexible_kind=data.flexible_kind,
+                    flexible_start=data.flexible_start.isoformat() if data.flexible_start else None,
+                    flexible_end=data.flexible_end.isoformat() if data.flexible_end else None)
         db.add(trip)
     offset = len(trip.days)
     days = data.days or ([] if body.target_id else [SnapshotDay()])
@@ -813,6 +903,9 @@ def update_trip(trip_id: int, body: TripPatch, db: Session = Depends(get_db), us
     if 'walking_preferences' in data:
         prefs = body.walking_preferences
         data['walking_preferences'] = prefs.model_dump(exclude_defaults=True) if prefs else {}
+    if 'start_date' in data:
+        data.update(date_mode='specific' if data['start_date'] else 'flexible',
+                    flexible_kind=None, flexible_start=None, flexible_end=None)
     _claim(db, trip, body.version)
     if 'destination' in data and data['destination'].strip() != trip.destination.strip():
         for day in trip.days:
@@ -825,11 +918,36 @@ def update_trip(trip_id: int, body: TripPatch, db: Session = Depends(get_db), us
     return _serialize(_trip(db, user, trip_id))
 
 
+@router.patch('/{trip_id}/dates')
+def update_trip_dates(trip_id: int, body: TripDates, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    trip = _trip(db, user, trip_id)
+    _claim(db, trip, body.version)
+    for day in trip.days[body.day_count:]:
+        if (day.items or day.theme.strip() or
+            db.query(TripExpense.id).filter_by(trip_id=trip_id, day_id=day.id).first() or
+            db.query(TripFootprint.id).filter_by(trip_id=trip_id, day_number=day.day_number).first()):
+            db.rollback()
+            raise HTTPException(409, f'第 {day.day_number} 天仍有安排、主题、账目或足迹，请先处理后再缩短行程')
+    for day in trip.days[body.day_count:]:
+        db.delete(day)
+    for day_number in range(len(trip.days) + 1, body.day_count + 1):
+        db.add(TripDay(trip_id=trip.id, day_number=day_number))
+    trip.date_mode = body.date_mode
+    trip.start_date = body.start_date.isoformat() if body.start_date else None
+    trip.flexible_kind = body.flexible_kind
+    trip.flexible_start = body.flexible_start.isoformat() if body.flexible_start else None
+    trip.flexible_end = body.flexible_end.isoformat() if body.flexible_end else None
+    db.commit()
+    db.expire_all()
+    return _serialize(_trip(db, user, trip_id))
+
+
 @router.post("/{trip_id}/days", status_code=201)
 def add_day(trip_id: int, body: Versioned, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     trip = _trip(db, user, trip_id)
     if len(trip.days) >= 30:
         raise HTTPException(422, "一段旅行最多 30 天")
+    _check_flexible_capacity(trip, len(trip.days) + 1)
     _claim(db, trip, body.version)
     db.add(TripDay(trip_id=trip.id, day_number=len(trip.days) + 1))
     db.commit()

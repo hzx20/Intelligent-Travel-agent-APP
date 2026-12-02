@@ -3,7 +3,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
-import GuideToTrip from '../components/GuideToTrip.vue'
 import { useAuth } from '../store/auth'
 import { registerAuthChangeGuard } from '../store/authChangeGuard'
 import { guardTripUnload } from '../utils/tripDraftGuard'
@@ -100,7 +99,6 @@ watch(() => [route.params.id,user.value?.id],() => { generation++; deleting.valu
           {{ guide.author }} · 发布于 {{ guide.created_at.slice(0, 10) }}
           · 👁 {{ guide.views }} · 关联景点 {{ guide.spots.length }} 个
         </div>
-        <GuideToTrip :guide-id="guide.id" :guide-is-draft="guide.is_draft" :disabled="deleting || deletionUncertain" />
 
         <!-- 区块一：图片画廊（与正文完全分离） -->
         <div class="gallery">
@@ -143,7 +141,7 @@ watch(() => [route.params.id,user.value?.id],() => { generation++; deleting.valu
           <button class="btn ghost" :disabled="deleting || deletionUncertain" @click="removeGuide">{{ deleting ? '删除中…' : '🗑 删除' }}</button>
         </div>
         <p v-if="actionError" role="alert">{{ actionError }} <button :disabled="deleting" @click="load">重新加载攻略</button></p>
-        <p v-if="deletionUncertain" ref="deletionStatus" class="delete-status" role="status">删除结果尚未确认。请先重新加载核对；本页已暂停再次删除和从攻略收集地点。<router-link to="/me?tab=guides">查看我的攻略</router-link></p>
+        <p v-if="deletionUncertain" ref="deletionStatus" class="delete-status" role="status">删除结果尚未确认，请先重新加载核对。本页已暂停再次删除。<router-link to="/me?tab=guides">查看我的攻略</router-link></p>
       </div>
     </template>
   </div>

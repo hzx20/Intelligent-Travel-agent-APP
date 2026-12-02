@@ -17,6 +17,23 @@ function fixture() {
   return { store, storage }
 }
 
+test('删除本机行程校验版本、擦除内容，重复删除或重放保存都不会重建', async () => {
+  const { store, storage } = fixture()
+  const request = { requestId: '953a63c4-913d-44de-bdad-690ffccc6f81',
+    snapshot: { title: '原始行程', days: [], places: [] } }
+  const trip = await store.saveSnapshot(request)
+  const other = await store.create({ title: '保留行程' })
+  const updated = await store.patch(trip.id, { version: trip.version, title: '修改后的行程' })
+  await assert.rejects(store.deleteTrip(trip.id, { version: trip.version }), { status: 409 })
+  assert.equal((await store.get(trip.id)).title, updated.title)
+  await store.deleteTrip(trip.id, { version: updated.version })
+  await store.deleteTrip(trip.id, { version: updated.version })
+  await assert.rejects(store.get(trip.id), { status: 410 })
+  await assert.rejects(store.saveSnapshot(request), { status: 410 })
+  assert.deepEqual((await store.list()).items.map(row => row.id), [other.id])
+  assert.deepEqual(JSON.parse(storage.getItem(`travel.guest.trip.v1.${trip.id}`)), { schema: 1, deleted: true })
+})
+
 test('本机步行偏好随版本保存并进入账号复制的快照', async () => {
   const { store } = fixture()
   const trip = await store.create({ title: '少走路', days: 1 })
@@ -101,6 +118,29 @@ test('本机只能删除没有安排的最后一天', async () => {
   trip = await store.removeDay(trip.id, trip.days[1].id, { version: trip.version })
   assert.equal(trip.days.length, 1)
   await assert.rejects(store.removeDay(trip.id, trip.days[0].id, { version: trip.version }), { status: 422 })
+})
+
+test('灵活日期原子保存并保护已有安排，复制和追加天数遵守时段', async () => {
+  const { store } = fixture()
+  let trip = await store.create({ title: '哈尔滨', days: 5 })
+  trip = await store.addItem(trip.id, trip.days[3].id, { version: trip.version, name: '冰雪大世界', start_time: '15:00' })
+  const input = { version: trip.version, date_mode: 'flexible', start_date: null,
+    flexible_kind: 'range', flexible_start: '2026-12-20', flexible_end: '2026-12-22', day_count: 3 }
+  await assert.rejects(store.updateDates(trip.id, input), { status: 409 })
+  assert.equal((await store.get(trip.id)).days.length, 5)
+  trip = await store.updateDates(trip.id, { ...input, flexible_end: '2026-12-24', day_count: 5 })
+  assert.equal(trip.days[3].items[0].start_time, '15:00')
+  assert.equal((await store.prepareMigration(trip.id)).trip.flexible_end, '2026-12-24')
+  await assert.rejects(store.addDay(trip.id, { version: trip.version }), { status: 422 })
+  await assert.rejects(store.saveSnapshot({ requestId: '353a63c4-913d-44de-bdad-690ffccc6f81',
+    snapshot: { title: '导入', days: [{ items: [] }], places: [] }, targetId: trip.id, version: trip.version }), { status: 422 })
+  assert.equal((await store.get(trip.id)).days.length, 5)
+  trip = await store.updateDates(trip.id, { ...input, version: trip.version, day_count: 5, flexible_end: '2026-12-24' })
+  await assert.rejects(store.updateDates(trip.id, { ...input, version: trip.version - 1 }), { status: 409 })
+  trip = await store.updateDates(trip.id, { version: trip.version, date_mode: 'specific', start_date: '2026-12-20',
+    flexible_kind: null, flexible_start: null, flexible_end: null, day_count: 5 })
+  assert.equal(trip.start_date, '2026-12-20')
+  assert.equal(trip.days[3].items[0].name, '冰雪大世界')
 })
 
 test('地点收集、去重、排入日期与来源保留', async () => {

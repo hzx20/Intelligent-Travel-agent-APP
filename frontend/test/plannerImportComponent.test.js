@@ -23,6 +23,9 @@ async function mountPlanner() {
     .replace(/import \{ guestTrips, isGuestTripId \} from [^\n]+/,"const guestTrips=globalThis.__plannerImportTest.guestTrips, isGuestTripId=()=>false")
     .replace(/import \{ saveTripSnapshot \} from [^\n]+/,"const saveTripSnapshot=()=>{}")
     .replace(/import TripMap from [^\n]+/,"const TripMap={}")
+    .replace(/import (PlannerTripList|FeaturedWeather|DrivingItineraryMap|DrivingLeg|TripDatePicker) from [^\n]+/g, "const $1={}")
+    .replace(/import \{ tripDateSummary \} from [^\n]+/, "const tripDateSummary=trip=>trip.start_date || '出发时间待定'")
+    .replace(/import \{ useDrivingRoutes \} from [^\n]+/, "const useDrivingRoutes=()=>({legsByDay:ref({}),retry(){}})")
   const {default:component}=await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}#${Math.random()}`)
   component.render=()=>null
   const renderer=createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode:()=>null,nextSibling:()=>null,createText:()=>({}),setText(){},createElement:()=>({}),setElementText(){},patchProp(){}})
@@ -67,5 +70,29 @@ test('登录后首页同时保留账号行程与本机行程', async () => {
     context.user.value={id:1}
     await tick(); await tick()
     assert.deepEqual(state.list.map(row=>row.title),['本机旅行','账号旅行'])
+  } finally {m.unmount();delete globalThis.__plannerImportTest;delete globalThis.sessionStorage}
+})
+
+test('日期回执与提交不一致时保留弹层，正确回执后切换为具体日期', async () => {
+  const m=await mountPlanner(), {state,context}=m
+  try {
+    state.trip={id:7,version:3,title:'哈尔滨',date_mode:'flexible',start_date:null,
+      flexible_kind:'range',flexible_start:'2026-12-20',flexible_end:'2026-12-27',
+      days:[{id:1,day_number:1,items:[]},{id:2,day_number:2,items:[{name:'冰雪大世界'}]}]}
+    state.openDates()
+    const change={date_mode:'specific',start_date:'2026-12-20',flexible_kind:null,flexible_start:null,flexible_end:null,day_count:2}
+    let received
+    context.api.patch=async (path,body)=>{received={path,body};return {...state.trip,version:4}}
+    await state.saveDates(change)
+    assert.equal(state.panel,'dates')
+    assert.match(state.error,/无法确认/)
+    assert.equal(state.trip.date_mode,'flexible')
+    assert.equal(received.path,'/api/trips/7/dates')
+    assert.equal(received.body.version,3)
+    context.api.patch=async ()=>({...state.trip,...change,version:4})
+    await state.saveDates(change)
+    assert.equal(state.panel,'')
+    assert.equal(state.trip.start_date,'2026-12-20')
+    assert.equal(state.trip.days[1].items[0].name,'冰雪大世界')
   } finally {m.unmount();delete globalThis.__plannerImportTest;delete globalThis.sessionStorage}
 })

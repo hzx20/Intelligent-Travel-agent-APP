@@ -7,6 +7,9 @@ export const hasRouteCoordinates = item => item.lng != null && item.lat != null
 export const routePoint = item => [item.lng, item.lat, item.amap_id || '']
 export const isRouteMode = value => value === 'walking' || value === 'driving'
 
+const dayColors = ['#245ec9', '#167963', '#a35420', '#8553a5', '#ac3b65', '#18768a']
+export const routeDayColor = dayNumber => dayColors[(dayNumber - 1) % dayColors.length]
+
 export function routePairs(items) {
   const stops = items.filter(item => !isLocationFreeRest(item))
   return stops.slice(1).map((end, index) => ({ start: stops[index], end }))

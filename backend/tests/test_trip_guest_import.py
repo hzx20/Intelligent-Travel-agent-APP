@@ -84,6 +84,8 @@ def test_legacy_import_hash_compatible_with_empty_reservations(client):
     previous_snapshot.pop('cover_url')
     previous_snapshot.pop('reservations')
     previous_snapshot.pop('walking_preferences')
+    for key in ('date_mode', 'flexible_kind', 'flexible_start', 'flexible_end'):
+        previous_snapshot.pop(key)
     for day in previous_snapshot['days']:
         day.pop('route_preferences')
     old_digest = hashlib.sha256(json.dumps(previous_snapshot, ensure_ascii=False, sort_keys=True,

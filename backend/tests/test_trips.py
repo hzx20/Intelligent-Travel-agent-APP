@@ -1,13 +1,56 @@
 """The editable trip lifecycle, ownership, concurrency and legacy conversion."""
 import json
+from uuid import uuid4
 
 from app.db.models import AiPlan
+from app.db.footprint_models import FootprintPhoto, TripFootprint
+from app.db.reservation_models import TripReservation
+from app.db.trip_models import Trip
 
 
 def account(c, name):
     assert c.post('/api/auth/register', json={'username': name, 'password': 'password1'}).status_code == 201
     token = c.post('/api/auth/login', json={'username': name, 'password': 'password1'}).json()['token']
     return {'Authorization': f'Bearer {token}'}
+
+
+def test_owner_deletes_trip_and_old_links_and_requests_cannot_revive_it(client):
+    c, Session = client
+    owner, editor = account(c, 'delete_owner'), account(c, 'delete_editor')
+    request = {'request_id': str(uuid4()), 'title': '删除测试'}
+    trip = c.post('/api/trips/create', headers=owner, json=request).json()
+    tid, day = trip['id'], trip['days'][0]['id']
+    path = f'/api/trips/{tid}'
+    trip = c.post(f'{path}/days/{day}/items', headers=owner, json={'version': 1, 'name': '测试地点'}).json()
+    item_id = trip['days'][0]['items'][0]['id']
+    view = c.post(f'{path}/sharing/links', headers=owner, json={'mode': 'view'}).json()['token']
+    invite = c.post(f'{path}/sharing/links', headers=owner, json={'mode': 'edit'}).json()['token']
+    assert c.post('/api/trip-sharing/accept', headers=editor, json={'token': invite}).status_code == 200
+    assert c.get('/api/trips', headers=editor).json()['items'][0]['can_delete'] is False
+    assert c.get('/api/trips', headers=owner).json()['items'][0]['can_delete'] is True
+    version = {'version': trip['version']}
+    assert c.post(f'{path}/delete', headers=editor, json=version).status_code == 404
+    assert c.post(f'{path}/delete', headers=owner, json={'version': 1}).status_code == 409
+    with Session() as db:
+        row = db.get(Trip, tid)
+        db.add(TripReservation(trip_id=tid, kind='other', title='订单', status='planned'))
+        foot = TripFootprint(user_id=row.user_id, trip_id=tid, day_number=1, item_id=item_id,
+                             place_name='测试地点', photos=[FootprintPhoto(data=b'fixture')])
+        db.add(foot)
+        db.commit()
+    assert c.post(f'{path}/delete', headers=owner, json=version).status_code == 204
+    assert c.post(f'{path}/delete', headers=owner, json=version).status_code == 204
+    for auth in (editor, owner):
+        assert c.get('/api/trips', headers=auth).json()['items'] == []
+        assert c.get(path, headers=auth).status_code == 404
+    assert c.post('/api/trip-sharing/view', json={'token': view}).status_code == 404
+    assert c.post('/api/trip-sharing/accept', headers=editor, json={'token': invite}).status_code == 404
+    assert c.post(f'{path}/sharing/links', headers=owner, json={'mode': 'view'}).status_code == 404
+    assert c.post('/api/trips/create', headers=owner, json=request).status_code == 410
+    with Session() as db:
+        row = db.get(Trip, tid)
+        assert row.title == '' and not row.days and not row.places
+        assert all(db.query(model).count() == 0 for model in (TripReservation, TripFootprint, FootprintPhoto))
 
 
 def test_trip_edit_move_and_conflict(client):

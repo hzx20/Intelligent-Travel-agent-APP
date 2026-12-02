@@ -1,12 +1,20 @@
 """Public destination suggestions and curated itinerary catalog."""
-from fastapi import APIRouter, Depends, HTTPException, Query
+from threading import Lock
+from time import monotonic
+
+from cachetools import TTLCache
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
+from app.core.shared_limits import _shared_peer
 from app.db.database import get_db
 from app.db.models import Spot
-from app.services.featured_trips import get_trip, list_trips
+from app.services.featured_trips import get_trip, list_trips, place_profile
+from app.services.featured_weather import short_forecast
 
 router = APIRouter(tags=['travel catalog'])
+_weather_peers = TTLCache(maxsize=2048, ttl=60)
+_weather_lock = Lock()
 
 # Province and prefecture-level cities; existing district candidates are added
 # from the local spot database. Names are kept separate from display regions.
@@ -91,3 +99,40 @@ def featured_trip(trip_id: str):
     if trip is None:
         raise HTTPException(status_code=404, detail='精选行程不存在')
     return trip
+
+
+@router.get('/api/featured-trips/{trip_id}/weather')
+def featured_weather(trip_id: str, response: Response, city: str | None = Query(None, max_length=30)):
+    trip = get_trip(trip_id)
+    if trip is None:
+        raise HTTPException(404, '精选行程不存在')
+    cities = trip['weather_cities']
+    if city is not None and city not in cities:
+        raise HTTPException(422, '请选择这条路线的城市')
+    result = short_forecast(city or cities[0])
+    response.headers['Cache-Control'] = 'no-store'
+    return result
+
+
+@router.get('/api/destinations/weather')
+def destination_weather(request: Request, response: Response, city: str = Query(min_length=1, max_length=100)):
+    city = city.strip()
+    if not city:
+        raise HTTPException(422, '请填写目的地')
+    peer = request.client.host if request.client else 'unknown'
+    now = monotonic()
+    if not _shared_peer(peer):
+        with _weather_lock:
+            recent = [stamp for stamp in _weather_peers.get(peer, ()) if now - stamp < 60]
+            if len(recent) >= 30:
+                raise HTTPException(429, '天气查询较频繁，请稍后重试')
+            recent.append(now)
+            _weather_peers[peer] = recent
+    response.headers['Cache-Control'] = 'no-store'
+    return short_forecast(city)
+
+
+@router.get('/api/featured-places/profile')
+def featured_place_profile(destination: str = Query(min_length=1, max_length=100),
+                           name: str = Query(min_length=1, max_length=160)):
+    return {'profile': place_profile(destination, name)}

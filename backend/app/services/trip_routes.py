@@ -3,6 +3,7 @@ import math
 import threading
 import time
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import httpx
 from cachetools import TTLCache
@@ -126,8 +127,20 @@ def _valid_cached_route(value):
             and -180<=p[0]<=180 and -90<=p[1]<=90 for p in value['polyline']))
 
 
+def _driving_endpoint(item):
+    if not item.amap_id:
+        return item
+    from app.services.featured_places import driving_point_for
+    entrance = driving_point_for(item.amap_id)
+    if not entrance:
+        return item
+    return SimpleNamespace(lng=entrance['lng'], lat=entrance['lat'], amap_id=item.amap_id)
+
+
 def get_route(origin,destination,mode):
     from app.core.shared_cache import provider_cache,CacheUnavailable
+    if mode == 'driving':
+        origin, destination = _driving_endpoint(origin), _driving_endpoint(destination)
     cache=provider_cache()
     if cache is None:return _get_route(origin,destination,mode)
     key=['amap-route-v2',settings.amap_api_key,mode,_coordinate(origin),_coordinate(destination),origin.amap_id or '',destination.amap_id or '']

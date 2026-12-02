@@ -15,7 +15,7 @@ from app.db.models import User
 from app.db.trip_models import Trip, TripDay, TripItem, TripPlace
 from app.db.reservation_models import TripReservation
 from app.routers.auth import get_current_user
-from app.routers.trips import ItemData, PlaceWrite, _serialize, _trip
+from app.routers.trips import ItemData, PlaceWrite, _serialize, _trip, _validate_date_selection
 from app.services import route_preferences as route_choices
 from app.services.walking_preferences import WalkingPreferences
 
@@ -71,6 +71,10 @@ class GuestSnapshot(BaseModel):
     title: str = Field(min_length=1, max_length=100)
     destination: str = Field(default="", max_length=100)
     start_date: date | None = None
+    date_mode: Literal['specific', 'flexible'] | None = None
+    flexible_kind: Literal['week', 'month', 'range'] | None = None
+    flexible_start: date | None = None
+    flexible_end: date | None = None
     cover_url: str = Field(default="", max_length=1000)
     status: Literal['planning', 'upcoming', 'completed'] = 'planning'
     days: list[GuestDay] = Field(min_length=1, max_length=30)
@@ -82,6 +86,8 @@ class GuestSnapshot(BaseModel):
     def valid_snapshot(self):
         if not self.title.strip() or [d.day_number for d in self.days] != list(range(1, len(self.days) + 1)):
             raise ValueError('旅行名称或日期顺序不正确')
+        _validate_date_selection(self.date_mode, self.start_date, self.flexible_kind,
+                                 self.flexible_start, self.flexible_end, len(self.days))
         if sum(len(d.items) for d in self.days) > 500:
             raise ValueError('行程项目过多')
         ids = [p.amap_id for p in self.places if p.amap_id]
@@ -115,6 +121,11 @@ def guest_import_capabilities(response: Response, user: User = Depends(get_curre
 
 def _digest(body):
     snapshot = body.trip.model_dump(mode='json')
+    if not snapshot['flexible_kind']:
+        for key in ('date_mode', 'flexible_kind', 'flexible_start', 'flexible_end'):
+            snapshot.pop(key)
+    else:
+        snapshot['date_mode'] = 'flexible'
     # Earlier imports hashed snapshots without this field; preserve idempotency for old trips.
     if not snapshot['cover_url']:
         snapshot.pop('cover_url')
@@ -163,6 +174,9 @@ def import_guest(body: GuestImportIn, response: Response, db: Session = Depends(
     data = body.trip
     trip = Trip(user_id=user.id, title=data.title.strip(), destination=data.destination.strip(),
                 start_date=data.start_date.isoformat() if data.start_date else None, cover_url=data.cover_url, status=data.status,
+                date_mode=data.date_mode, flexible_kind=data.flexible_kind,
+                flexible_start=data.flexible_start.isoformat() if data.flexible_start else None,
+                flexible_end=data.flexible_end.isoformat() if data.flexible_end else None,
                 walking_preferences=data.walking_preferences.model_dump(exclude_defaults=True) if data.walking_preferences else {})
     for old_day in data.days:
         day = TripDay(day_number=old_day.day_number, theme=old_day.theme)
