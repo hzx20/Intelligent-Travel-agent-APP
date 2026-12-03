@@ -14,7 +14,7 @@ import DrivingItineraryMap from '../components/DrivingItineraryMap.vue'
 import DrivingLeg from '../components/DrivingLeg.vue'
 import { useDrivingRoutes } from '../store/drivingRoutes'
 
-const route = useRoute(), router = useRouter(), { user, openLogin } = useAuth()
+const route = useRoute(), router = useRouter(), { user } = useAuth()
 const screen = computed(() => route.path === '/' ? 'home' : route.path === '/trips/new' ? 'search' : route.path === '/trips/recommendations' ? 'recommendations' : route.path === '/trips/draft' ? 'draft' : route.path.startsWith('/trips/featured/') ? 'featured' : 'personal')
 const destination = computed(() => String(route.query.destination || ''))
 const list = ref([]), featured = ref([]), trip = ref(null), query = ref(''), suggestions = ref([]), selected = ref(0)
@@ -207,13 +207,12 @@ async function addDay(){if(screen.value==='draft'){trip.value.days.push({id:Date
 <template>
 <main class="planner" :class="{'detail-page':['featured','personal','draft'].includes(screen)}">
   <template v-if="screen==='home'">
-    <header class="home-head"><h1>行程计划</h1><button class="avatar" aria-label="个人中心" @click="user ? router.push('/me') : openLogin('login')">♙</button></header>
-    <div class="theme-row"><button class="search-round" aria-label="搜索目的地" @click="router.push('/trips/new')">⌕</button><button v-for="t in themes" :key="t" class="pill" :class="{active:theme===t}" @click="theme=t">{{t}}</button></div>
-    <div class="featured-strip"><button v-for="card in shownCards" :key="card.id" class="mini-card" @click="router.push(`/trips/featured/${card.id}`)"><b>{{card.title}}</b><img v-if="cover(card)" :src="cover(card)" alt=""><div v-else class="cover-placeholder">✦</div><small>{{card.day_count}} 天 · {{card.place_count}} 个地点</small></button><p v-if="!featured.length && !loading" class="muted">精选行程暂不可用</p></div>
+    <header class="home-head"><h1>行程计划</h1><button class="avatar" aria-label="个人中心" @click="router.push('/me')">♙</button></header>
+    <div class="theme-row"><button v-for="t in themes" :key="t" class="pill" :class="{active:theme===t}" @click="theme=t">{{t}}</button></div>
+    <div class="featured-strip"><article v-for="card in shownCards" :key="card.id" class="mini-card"><b>{{card.title}}</b><img v-if="cover(card)" :src="cover(card)" alt=""><div v-else class="cover-placeholder">✦</div><small>{{card.day_count}} 天 · {{card.place_count}} 个地点</small></article><p v-if="!featured.length && !loading" class="muted">精选行程暂不可用</p></div>
     <section class="my-trips">
-      <PlannerTripList :trips="list" :loading="loading" :error="error" :account-id="user?.id || 0" @open="id => router.push(`/trips/${id}`)" @create="panel='menu'" @deleted="load" @refresh="load" />
+      <PlannerTripList :trips="list" :loading="loading" :error="error" display-only />
     </section>
-    <button class="floating-plus" aria-label="创建行程" @click="panel='menu'">＋</button>
   </template>
   <template v-else-if="screen==='search'"><button class="back" aria-label="返回" @click="router.back()">‹</button><h1 class="page-title">想去哪儿</h1><div class="search-box"><input v-model="query" type="search" autocomplete="off" placeholder="输入城市 / 国家" aria-label="输入城市或国家" @keydown="searchKey"><button v-if="query" aria-label="清空" @click="query=''">×</button></div><div class="suggestions" role="listbox"><button v-for="(s,i) in suggestions" :key="s.name+s.region" :class="{chosen:i===selected}" @click="choose(s.name)"><b>{{matchParts(s.name)[0]}}<span class="hit">{{matchParts(s.name)[1]}}</span>{{matchParts(s.name)[2]}}</b><small>{{s.region}}</small></button><button v-if="query.trim()" @click="choose(query)"><b>使用“{{query.trim()}}”继续</b><small>按输入的目的地创建</small></button></div></template>
   <template v-else-if="screen==='recommendations'"><button class="back" aria-label="返回" @click="router.push('/trips/new')">‹</button><button class="destination-pill" @click="router.push('/trips/new')">{{destination}}　×</button><h1 class="page-title">推荐行程</h1><div class="recommendations"><button v-for="card in featured" :key="card.id" class="large-card" @click="router.push(`/trips/featured/${card.id}`)"><img v-if="cover(card)" :src="cover(card)" alt=""><div v-else class="large-placeholder">✦</div><div><h2>{{card.title}}</h2><small>{{card.day_count}} 天 · {{card.place_count}} 个地点</small><p>{{card.description}}</p></div></button><p v-if="!loading&&!featured.length" class="no-results">这里还没有精选路线，可以从空白行程开始。</p></div><div class="bottom-bar"><button class="black" @click="router.push({path:'/trips/draft',query:{destination}})">跳过推荐，继续创建</button></div></template>
@@ -256,7 +255,7 @@ async function addDay(){if(screen.value==='draft'){trip.value.days.push({id:Date
     <FeaturedWeather v-if="screen==='personal'" :trip="trip" personal />
     <DrivingItineraryMap v-if="mapOpen" :trip="trip" :legs-by-day="legsByDay" v-model:day-number="mapDayNumber" @retry="retryRoutes" @close="mapOpen=false" />
   </div><div v-if="screen==='featured'" class="bottom-bar"><button class="black" :disabled="busy" @click="copied ? router.push('/') : copyFeatured()">{{copied?'返回首页':busy?'正在复制…':'复制为我的行程'}}</button></div><div v-else-if="screen==='draft'" class="bottom-bar"><button class="black" :disabled="busy" @click="saveSnapshot(snapshot(trip))">{{busy?'正在保存…':'保存行程'}}</button></div></template>
-  <p v-if="loading" class="status" role="status">正在加载…</p><div v-if="error && !panel" class="status error" role="alert">{{error}} <button @click="error=''">关闭</button></div><div v-if="pending && !busy && !panel" class="recovery" role="status">上次保存结果待确认。<button @click="saveSnapshot(pending.snapshot,null,true)">继续原次保存</button><button @click="abandonPending">放弃恢复</button></div>
+  <p v-if="loading" class="status" role="status">正在加载…</p><div v-if="error && !panel" class="status error" role="alert">{{error}} <button @click="error=''">关闭</button></div><div v-if="screen !== 'home' && pending && !busy && !panel" class="recovery" role="status">上次保存结果待确认。<button @click="saveSnapshot(pending.snapshot,null,true)">继续原次保存</button><button @click="abandonPending">放弃恢复</button></div>
   <div v-if="panel" class="overlay" @click.self="panel=''"><div v-if="error" class="panel-error" role="alert">{{error}} <button @click="error=''">关闭</button><button v-if="pending" @click="panel='';saveSnapshot(pending.snapshot,null,true)">继续原次保存</button></div><div v-if="panel==='menu'" class="menu-panel"><button class="menu-create" @click="panel='';router.push('/trips/new')">创建新的行程 <span>⊕</span></button><button class="menu-import" @click="panel='import';preview=null;error=''">智能导入地点/行程<small>粘贴笔记链接或正文，即可导入</small><span>↗</span></button><button class="close-panel" aria-label="关闭" @click="panel=''">×</button></div>
     <div v-else-if="panel==='import'" class="sheet import-sheet" role="dialog" aria-modal="true" aria-labelledby="import-title">
       <div class="sheet-head"><h2 id="import-title">智能导入地点/行程</h2><button type="button" aria-label="关闭导入" @click="panel=''">×</button></div>

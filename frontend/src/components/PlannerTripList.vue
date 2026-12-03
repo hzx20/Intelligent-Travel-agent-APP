@@ -9,6 +9,7 @@ const props = defineProps({
   loading: Boolean,
   error: String,
   accountId: { type: Number, default: 0 },
+  displayOnly: Boolean,
 })
 const emit = defineEmits(['open', 'create', 'deleted', 'refresh'])
 const revealed = ref(null), deleting = ref(null), message = ref('')
@@ -84,7 +85,29 @@ watch(() => props.accountId, () => { revealed.value = null; message.value = ''; 
 </script>
 
 <template>
-  <section class="my-trips" aria-label="我的行程" @keydown.esc="revealed = null">
+  <section v-if="displayOnly" class="my-trips" aria-label="我的行程">
+    <div class="section-head"><h2>我的行程</h2></div>
+    <div v-if="!trips.length && !loading && !error" class="empty">
+      <div class="travel-art" aria-hidden="true">
+        <div class="folded-map"><i></i><i></i><i></i></div>
+        <div class="route-line"></div><span class="map-pin"></span><span class="flight">✈</span>
+      </div>
+      <p>暂无行程</p>
+    </div>
+    <article v-for="trip in trips" :key="trip.id" class="swipe-row">
+      <div class="row-face">
+        <div class="personal-card">
+          <span class="card-copy"><small>{{ local(trip) ? '本机 · ' : '' }}{{ statusLabels[trip.status] || '规划中' }}</small>
+            <strong>{{ trip.title }}</strong>
+            <span>{{ tripDateSummary(trip) }} · {{ trip.days.length }} 天</span>
+            <span>{{ trip.days.reduce((n, day) => n + day.items.length, 0) + (trip.places || []).length }} 个地点</span>
+          </span>
+          <img v-if="trip.cover_url || trip.cover" :src="trip.cover_url || trip.cover" alt="" draggable="false">
+        </div>
+      </div>
+    </article>
+  </section>
+  <section v-else class="my-trips" aria-label="我的行程" @keydown.esc="revealed = null">
     <div v-if="trips.length || accountId" class="section-head">
       <h2 v-if="trips.length">我的行程</h2>
       <router-link v-if="accountId" class="local-manage" to="/trips/local-management">管理本机行程与复制 →</router-link>
