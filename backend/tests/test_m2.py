@@ -1,8 +1,8 @@
-"""M2 行程生成模块测试（pytest 版，断言与 Node 版 test/m2.test.js 等价）。
+"""M2 行程生成模块的离线合成模型响应测试。
 
-验收标准（对应规划文档）：多组标准需求，行程天数与要求一致、每日安排非空、预算汇总存在
+检查多组需求经合成响应生成后，天数、每日安排、预算和交通字段归一化。
 """
-import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -10,7 +10,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # backend/
 
-from app.services.itinerary import generate_itinerary  # noqa: E402
+from app.services import itinerary  # noqa: E402
+from test_trip_ai_schema import run_immediate
 
 CASES = [
     (
@@ -29,8 +30,23 @@ CASES = [
 
 
 @pytest.mark.parametrize("name,req", CASES, ids=[c[0] for c in CASES])
-def test_generate_itinerary(name, req):
-    it = asyncio.run(generate_itinerary(req))
+def test_generate_itinerary(name, req, monkeypatch):
+    calls = []
+    async def fake_chat(messages, **kwargs):
+        calls.append(messages)
+        assert req['destination'] in messages[1]['content']
+        days = [{'day': day, 'reason': '按区域安排',
+                 'timing': {'walk_min': 20, 'ride_min': 40, 'wait_min': 10, 'total_min': 999}, 'items': [
+            {'time': t, 'poi': f"{req['destination']}测试地点{day}-{n}", 'type': '景点',
+             'cost_category': '门票', 'cost_estimate': 10}
+            for n, t in enumerate(('09:00', '13:00', '16:00'), 1)]}
+            for day in range(1, req['days'] + 1)]
+        return json.dumps({'title': '合成行程', 'days': days, 'budget_format': 'items_and_additions_v1',
+                           'additional_costs': [], 'alternatives': [{'option': '按区域游览', 'chosen': True}],
+                           'decision_basis': ['减少往返']}, ensure_ascii=False)
+    monkeypatch.setattr(itinerary, 'chat', fake_chat)
+    it = run_immediate(itinerary.generate_itinerary(req))
+    assert len(calls) == 1
     assert it.get("title"), "应有标题"
     assert isinstance(it.get("days"), list) and len(it["days"]) == req["days"], (
         f"天数应为 {req['days']}，实际 {len(it.get('days') or [])}"
@@ -59,6 +75,7 @@ def test_generate_itinerary(name, req):
         assert (d["transit"]["modes"] or []) and d["transit"]["combo"], f"Day{i + 1} 要有交通方式与组合"
         t = d["timing"]
         assert t["total_min"] == t["walk_min"] + t["ride_min"] + t["wait_min"], "耗时合计应自洽"
+        assert t['total_min'] == 70  # Derived from components, not the model's incorrect 999.
         assert 0 < t["total_min"] <= 570, f"Day{i + 1} 在途耗时应落在合理区间（实为 {t['total_min']}）"
         assert t["peak_buffer_min"] > 0, "要给高峰波动"
     tf = it["traffic"]

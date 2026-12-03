@@ -16,7 +16,9 @@ router = APIRouter(prefix="/api/trips", tags=["trip expenses"])
 
 
 class ExpenseIn(Versioned):
-    amount_minor: int = Field(gt=0, le=100000000000)
+    # The smallest currency unit is integral; coercing 1.9 to 1 silently
+    # changes a financial record, so reject non-integer JSON values.
+    amount_minor: int = Field(strict=True, gt=0, le=100000000000)
     currency: Literal["CNY", "USD", "EUR", "JPY"] = "CNY"
     category: Literal["餐饮", "交通", "住宿", "门票", "购物", "其他"] = "其他"
     day_id: int | None = None

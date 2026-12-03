@@ -154,17 +154,26 @@ def test_verify_unverified_when_no_substitute():
         db.close()
 
 
-def test_weather_parse_failure_safe():
+def test_weather_parse_failure_safe(monkeypatch):
     """天气接口异常时返回 ok=False 而非抛异常。"""
     from app.services import weather
+    import httpx
+    monkeypatch.setattr(weather.settings, 'qweather_api_key', '')
+    def fail_request(*args, **kwargs):
+        raise httpx.ConnectError('synthetic weather failure')
+    monkeypatch.setattr(weather, 'amap_get', fail_request)
 
     r = weather.fetch_weather("错误的adcode", "某城")
     assert r.get("ok") is False and r.get("city") == "某城"
 
 
-def test_graph_compiled_and_flows():
+def test_graph_compiled_and_flows(monkeypatch):
     """图编译成功；clarify 未完成 → 条件边终止（只跑 clarify 节点）。"""
     assert plan_graph is not None
+    from app.services import clarify
+    async def fake_chat(messages, **kwargs):
+        return json.dumps({'collected': {'destination': '成都'}, 'question': '想玩几天？'}, ensure_ascii=False)
+    monkeypatch.setattr(clarify, 'chat', fake_chat)
     state = {
         "history": [], "user_input": "我想去成都玩", "prev_collected": {}, "logs": [],
     }
@@ -229,8 +238,24 @@ def test_plan_history_endpoints(client):
     assert c.get(f"/api/plan/{pid}").status_code == 401
 
 
-def test_plan_stream_saves_history_when_logged_in(client):
+def test_plan_stream_saves_history_when_logged_in(client, monkeypatch):
     """登录用户完整规划（补齐天数）→ ai_plans 落库。"""
+    from app.services import clarify, itinerary, knowledge, weather
+    async def fake_clarify(messages, **kwargs):
+        return json.dumps({'collected': {'destination': '杭州', 'days': 2}}, ensure_ascii=False)
+    async def fake_plan(messages, **kwargs):
+        import copy
+        plan = copy.deepcopy(FAKE_PLAN_ITEMS_SHAPE)
+        for day in plan['days']:
+            for item in day['items']:
+                item['cost_category'] = '门票' if item['type'] == '景点' else '其他'
+        return json.dumps(plan, ensure_ascii=False)
+    monkeypatch.setattr(clarify, 'chat', fake_clarify)
+    monkeypatch.setattr(itinerary, 'chat', fake_plan)
+    monkeypatch.setattr(knowledge, 'search', lambda *args: [])
+    monkeypatch.setattr(knowledge, 'city_spots', lambda *args: [])
+    monkeypatch.setattr(map_verify, 'verify_itinerary_spots', lambda plan, city, db, enabled: (plan, []))
+    monkeypatch.setattr(weather, 'fetch_weather', lambda *args: {'ok': False, 'city': '杭州'})
     c, Session = client
     db = Session()
     u = User(username=f"v07_{uuid.uuid4().hex[:6]}", password_hash="x", nickname="规划师")

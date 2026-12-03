@@ -4,6 +4,7 @@ LLM 调用全部用假 Model 替身（不打真实网络）；llm_usage 表用�
 conftest 引导的临时库，不污染真实数据。
 """
 from types import SimpleNamespace
+from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import text
@@ -190,18 +191,20 @@ def test_chat_records_failure_row(monkeypatch, _clean_usage_table, _fresh_chat_b
 
 def test_summary_aggregates_per_day(_clean_usage_table):
     """插入跨两天的数据，验证按天聚合与日均。"""
+    day1 = (datetime.now() - timedelta(days=2)).date().isoformat()
+    day2 = (datetime.now() - timedelta(days=1)).date().isoformat()
     with engine.connect() as conn:
         conn.execute(text(
             "INSERT INTO llm_usage (ts, route, model, prompt_tokens, completion_tokens, total_tokens, latency_ms, ok, error) "
-            "VALUES ('2026-11-26T10:00:00','itinerary','glm-4-flash',100,50,150,900,1,''),"
-            "('2026-11-26T11:00:00','clarify','glm-4-flash',60,30,90,500,1,''),"
-            "('2026-11-27T09:00:00','guide','glm-4-flash',0,0,0,30,0,'RuntimeError')"
-        ))
+            "VALUES (:first,'itinerary','glm-4-flash',100,50,150,900,1,''),"
+            "(:second,'clarify','glm-4-flash',60,30,90,500,1,''),"
+            "(:third,'guide','glm-4-flash',0,0,0,30,0,'RuntimeError')"
+        ), {"first": day1 + 'T10:00:00', "second": day1 + 'T11:00:00', "third": day2 + 'T09:00:00'})
         conn.commit()
 
     with SessionLocal() as db:
         out = llm_usage.summary(db, days=7)
-    assert {d["day"] for d in out["per_day"]} == {"2026-11-26", "2026-11-27"}
+    assert {d["day"] for d in out["per_day"]} == {day1, day2}
     assert out["totals"]["calls"] == 3
     assert out["totals"]["total_tokens"] == 240
     assert out["totals"]["ok_calls"] == 2

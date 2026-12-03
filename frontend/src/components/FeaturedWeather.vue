@@ -6,9 +6,16 @@ import WeatherAttribution from './WeatherAttribution.vue'
 const props = defineProps({
   trip: { type: Object, required: true },
   personal: { type: Boolean, default: false },
+  placeProfiles: { type: Object, default: () => ({}) },
 })
 const cities = computed(() => {
   if (!props.personal) return props.trip.weather_cities || []
+  // Only use explicitly associated weather cities; a POI name itself is not a city.
+  const alongRoute = (props.trip.days || []).flatMap(day => day.items || [])
+    .map(item => item.weather_city || props.placeProfiles[item.name]?.weather_city)
+    .filter(city => typeof city === 'string' && city.trim())
+    .map(city => city.trim())
+  if (alongRoute.length) return [...new Set(alongRoute)]
   const destination = (props.trip.destination || '').trim()
   return [...new Set(destination.split(/[、，,\/／→]/).map(city => city.trim()).filter(Boolean))]
 })
@@ -17,8 +24,8 @@ const report = ref(null)
 const loading = ref(false)
 const retry = ref(0)
 
-watch(() => [props.trip.id, cities.value], () => {
-  city.value = cities.value[0] || ''
+watch(() => [props.trip.id, cities.value], ([id], previous) => {
+  if (!previous || id !== previous[0] || !cities.value.includes(city.value)) city.value = cities.value[0] || ''
 }, { immediate: true })
 
 watch(() => [props.trip.id, city.value, retry.value, props.personal], async ([id, selected], _, onCleanup) => {

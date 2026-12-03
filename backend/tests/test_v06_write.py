@@ -49,23 +49,11 @@ def test_comment_create_and_validation(client):
     u1, _, s1 = _seed(db)
     db.close()
 
-    # 未登录 → 401
-    assert c.post(f"/api/spots/{s1.id}/comments", json={"content": "好评"}).status_code == 401
-    # 正常发表（带评分）
-    r = c.post(f"/api/spots/{s1.id}/comments", json={"content": "值得一来！", "rating": 5},
-               headers=_auth(u1))
-    assert r.status_code == 201, r.text
-    body = r.json()
-    assert body["content"] == "值得一来！" and body["rating"] == 5
-    assert body["username"] == "carol"
-    # 空内容 422 / 评分越界 422
-    assert c.post(f"/api/spots/{s1.id}/comments", json={"content": "  "},
-                  headers=_auth(u1)).status_code == 422
-    assert c.post(f"/api/spots/{s1.id}/comments", json={"content": "好", "rating": 6},
-                  headers=_auth(u1)).status_code == 422
-    # 详情页评论列表含新评论
-    detail = c.get(f"/api/spots/{s1.id}").json()
-    assert detail["comments"][0]["content"] == "值得一来！"
+    # 已移除评论入口；无论旧客户端是否登录，均无法发表。
+    assert c.post(f"/api/spots/{s1.id}/comments", json={"content": "好评"}).status_code in (404, 405)
+    assert c.post(f"/api/spots/{s1.id}/comments/create", json={"content": "好评"}, headers=_auth(u1)).status_code in (404, 405)
+    assert c.get('/api/spots/write-capabilities', headers=_auth(u1)).json()['idempotent_comments'] is False
+    assert "comments" not in c.get(f"/api/spots/{s1.id}").json()
 
 
 def test_detail_favorited_flag(client):

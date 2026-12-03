@@ -27,6 +27,25 @@ def test_featured_cards_and_details_share_counts(client):
     assert c.get('/api/featured-trips/no-such-trip').status_code == 404
 
 
+def test_copied_featured_route_can_recover_weather_cities_from_place_profiles(client):
+    c, _ = client
+    trip = c.get('/api/featured-trips/qinghai-xining-3').json()
+    cities = []
+    for day in trip['days']:
+        for item in day['items']:
+            profile = c.get('/api/featured-places/profile', params={
+                'destination': trip['destination'], 'name': item['name'],
+            }).json()['profile']
+            assert profile is not None
+            assert profile['weather_city'] == item['weather_city']
+            if profile['weather_city'] not in cities:
+                cities.append(profile['weather_city'])
+    assert cities == trip['weather_cities']
+    assert c.get('/api/featured-places/profile', params={
+        'destination': '青海省', 'name': '自定义地点',
+    }).json()['profile'] is None
+
+
 def test_destination_forecast_is_available_to_guests_and_uses_requested_city(client, monkeypatch):
     from app.routers import catalog
 

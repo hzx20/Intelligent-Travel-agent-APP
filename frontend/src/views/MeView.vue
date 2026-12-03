@@ -103,6 +103,8 @@ watch(() => user.value?.id,uid => {
         </div>
       </section>
 
+      <router-link v-if="user?.is_admin" class="admin-link" to="/admin">管理后台 <span aria-hidden="true">›</span></router-link>
+
       <section class="account-card" aria-label="账号设置">
         <button type="button" class="account-toggle" :aria-expanded="accountOpen" aria-controls="account-details" @click="accountOpen = !accountOpen">
           <span class="account-icon" aria-hidden="true">
@@ -162,6 +164,7 @@ button { font: inherit; cursor: pointer; }
 .primary, .secondary { min-height: 44px; padding: 9px 23px; border-radius: 12px; font-weight: 600; }
 .primary { border: 1px solid #265f54; background: #265f54; color: #fff; }
 .secondary { border: 1px solid #adc9c3; background: rgba(255,255,255,.7); color: #265f54; }
+.admin-link { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; padding: 18px 20px; border: 1px solid #e3ece9; border-radius: 18px; background: white; color: #265f54; text-decoration: none; font-weight: 700; }
 .account-card { overflow: hidden; border: 1px solid #e3ece9; border-radius: 22px; background: #fff; box-shadow: 0 14px 38px rgba(47, 85, 75, .06); }
 .account-toggle { width: 100%; min-height: 76px; display: flex; align-items: center; gap: 15px; padding: 15px 20px; background: transparent; color: inherit; border: 0; text-align: left; }
 .account-icon { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 13px; background: #edf6f2; color: #366d60; }

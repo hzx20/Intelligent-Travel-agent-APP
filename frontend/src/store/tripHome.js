@@ -60,6 +60,7 @@ export function createTripHome({api,guestTrips,owner,storage}){
       if(op.kind==='plan'?cap.recoverable_conversion!==true:cap.idempotent_import!==true||cap.status_lookup!==true||cap.reservation_records!==true)throw Error('当前服务不支持安全恢复，请更新服务后继续；不会使用旧转换接口。')
       if(op.kind==='local'&&Object.keys(op.body.trip?.walking_preferences||{}).length&&cap.walking_preferences!==true)throw Error('当前服务无法复制步行偏好，请升级后再继续。')
       if(op.kind==='local'&&op.body.trip?.days?.some(day=>Object.keys(day.route_preferences||{}).length)&&cap.route_preferences!==true)throw Error('当前服务无法复制分段交通方式，请升级后再继续。')
+      if(op.kind==='local'&&op.body.trip?.expenses?.length&&cap.expense_records!==true)throw Error('当前服务无法复制旅行记账，请升级后再继续；本机账本仍保留。')
       const r=op.kind==='plan'?(check?await api.get(`/api/trips/from-plan/${op.source_id}/conversion?revision=${op.body.revision}`):await api.post(`/api/trips/from-plan/${op.source_id}/convert`,op.body)):
         await api.post('/api/trips/import-guest'+(check?'/check':''),op.body)
       if(!current(s,op))return

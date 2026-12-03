@@ -7,6 +7,8 @@ import { createRenderer, createVNode, nextTick, ref, reactive } from 'vue'
 const tick = async () => { await nextTick(); await new Promise(resolve => setImmediate(resolve)); await nextTick() }
 
 async function mountPlanner() {
+  const previousWindow = globalThis.window
+  globalThis.window = { addEventListener(){}, removeEventListener(){}, confirm:()=>true }
   const context = {
     route: reactive({path:'/', fullPath:'/', query:{}, params:{}}), user:ref(null),
     api:{get:async()=>({items:[]}),post:async()=>({title:'预览',days:[],unscheduled:[{name:'西湖'}]})},
@@ -17,21 +19,23 @@ async function mountPlanner() {
   const {descriptor}=parse(await readFile(new URL('../src/views/PlannerView.vue',import.meta.url),'utf8'))
   const code=compileScript(descriptor,{id:'planner-import-test'}).content
     .replace(/from ['"]vue['"]/g,`from ${JSON.stringify(import.meta.resolve('vue'))}`)
-    .replace(/import \{ useRoute, useRouter \} from [^\n]+/,"const useRoute=()=>globalThis.__plannerImportTest.route, useRouter=()=>({push(){},back(){}})")
+    .replace(/import \{ onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter \} from [^\n]+/,"const onBeforeRouteLeave=()=>{}, onBeforeRouteUpdate=()=>{}, useRoute=()=>globalThis.__plannerImportTest.route, useRouter=()=>({push(){},back(){}})")
     .replace(/import \{ api \} from [^\n]+/,"const api=globalThis.__plannerImportTest.api")
     .replace(/import \{ useAuth \} from [^\n]+/,"const useAuth=()=>({user:globalThis.__plannerImportTest.user,openLogin(){}})")
     .replace(/import \{ guestTrips, isGuestTripId \} from [^\n]+/,"const guestTrips=globalThis.__plannerImportTest.guestTrips, isGuestTripId=()=>false")
     .replace(/import \{ saveTripSnapshot \} from [^\n]+/,"const saveTripSnapshot=()=>{}")
     .replace(/import TripMap from [^\n]+/,"const TripMap={}")
-    .replace(/import (PlannerTripList|FeaturedWeather|DrivingItineraryMap|DrivingLeg|TripDatePicker) from [^\n]+/g, "const $1={}")
+    .replace(/import (PlannerTripList|FeaturedWeather|DrivingItineraryMap|DrivingLeg|TripDatePicker|PlannerPlaceLookup|TripExpenses) from [^\n]+/g, "const $1={}")
     .replace(/import \{ tripDateSummary \} from [^\n]+/, "const tripDateSummary=trip=>trip.start_date || '出发时间待定'")
+    .replace(/import \{ allowTripDeparture, guardTripUnload \} from [^\n]+/, `import { allowTripDeparture, guardTripUnload } from ${JSON.stringify(new URL('../src/utils/tripDraftGuard.js',import.meta.url).href)}`)
+    .replace(/import \{ registerAuthChangeGuard \} from [^\n]+/, `import { registerAuthChangeGuard } from ${JSON.stringify(new URL('../src/store/authChangeGuard.js',import.meta.url).href)}`)
     .replace(/import \{ useDrivingRoutes \} from [^\n]+/, "const useDrivingRoutes=()=>({legsByDay:ref({}),retry(){}})")
   const {default:component}=await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}#${Math.random()}`)
   component.render=()=>null
   const renderer=createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode:()=>null,nextSibling:()=>null,createText:()=>({}),setText(){},createElement:()=>({}),setElementText(){},patchProp(){}})
   const root={},node=createVNode(component);renderer.render(node,root);await tick()
   node.component.setupState.panel='import'
-  return {state:node.component.setupState,context,unmount(){renderer.render(null,root)}}
+  return {state:node.component.setupState,context,unmount(){renderer.render(null,root); globalThis.window=previousWindow}}
 }
 
 test('链接面板读取剪贴板、保留人工输入并丢弃过期预览', async () => {
@@ -60,6 +64,19 @@ test('链接面板读取剪贴板、保留人工输入并丢弃过期预览', as
     m.unmount();delete globalThis.__plannerImportTest;delete globalThis.sessionStorage
     if(oldNavigator)Object.defineProperty(globalThis,'navigator',oldNavigator);else delete globalThis.navigator
   }
+})
+
+test('导入预览中乱序或重复天数仍保存到对应日期', async () => {
+  const m=await mountPlanner(), {state}=m
+  try {
+    state.preview={title:'导入',days:[
+      {day_number:2,items:[{name:'西湖'}]},
+      {day_number:1,items:[{name:'灵隐寺'}]},
+      {day_number:2,items:[{name:'河坊街'}]},
+    ],unscheduled:[]}
+    const data=state.importSnapshot()
+    assert.deepEqual(data.days.map(day=>day.items.map(item=>item.name)),[['灵隐寺'],['西湖','河坊街']])
+  } finally {m.unmount();delete globalThis.__plannerImportTest;delete globalThis.sessionStorage}
 })
 
 test('登录后首页同时保留账号行程与本机行程', async () => {

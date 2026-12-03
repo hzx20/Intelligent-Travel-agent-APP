@@ -26,8 +26,10 @@ pytestmark = pytest.mark.skipif(
 
 def test_rehearsal_patches_exact_frozen_file():
     original = (FROZEN / qa.ROUTER).read_bytes()
-    expected = (FROZEN.parents[1] / qa.ROUTER).read_bytes()
-    assert qa.patch_router(original) == expected
+    assert original.count(qa.BEFORE) == 1
+    patched = qa.patch_router(original)
+    assert patched == original.replace(qa.BEFORE, qa.AFTER, 1)
+    assert qa.sha(patched) == qa.PATCHED_SHA
     with pytest.raises(RuntimeError):
         qa.patch_router(original + b'\n# unexpected change')
 

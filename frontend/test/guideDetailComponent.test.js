@@ -7,7 +7,7 @@ import {createRenderer,createVNode,nextTick,reactive,ref} from 'vue'
 const settle=async()=>{await new Promise(resolve=>setImmediate(resolve));await nextTick()}
 function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return {promise,resolve,reject}}
 const revision='55555555-5555-4555-8555-555555555555'
-const guide=id=>({id,title:'攻略'+id,content:'正文'+id,is_owner:true,is_draft:false,images:[],spots:[],version:1,revision})
+const guide=id=>({id,title:'攻略'+id,content:'正文'+id,is_owner:true,is_draft:false,created_at:'2026-12-03',images:[],spots:[],version:1,revision})
 async function mountSurface(kind,api={},guestTrips={list:async()=>({items:[]})}){
   const user=ref({id:1}),route=reactive({params:{id:'1'}}),guards={},listeners=new Map(),navigations=[]
   globalThis.window={addEventListener:(k,f)=>listeners.set(k,f),removeEventListener:k=>listeners.delete(k),confirm:()=>true}
@@ -40,35 +40,16 @@ test('攻略详情和旅行选择的异步上下文',async t=>{
       const old=deferred(),m=await mountSurface('detail',{get:path=>path.endsWith('/1')?old.promise:Promise.resolve(guide(2))})
       try{m.state.gi=3;m.route.params.id='2';await settle();assert.equal(m.state.guide.id,2);assert.equal(m.state.gi,0);old.resolve(guide(1));await settle();assert.equal(m.state.guide.id,2)}finally{m.unmount()}
     })
-    await t.test('账号切换后旧所有者响应不能恢复管理权限',async()=>{
+    await t.test('账号切换后旧公开攻略响应不会覆盖新内容',async()=>{
       const old=deferred();let reads=0
-      const m=await mountSurface('detail',{get:()=>++reads===1?old.promise:Promise.resolve({...guide(1),is_owner:false})})
-      try{m.user.value={id:2};await settle();assert.equal(m.state.guide.is_owner,false);old.resolve(guide(1));await settle();assert.equal(m.state.guide.is_owner,false)}finally{m.unmount()}
+      const m=await mountSurface('detail',{get:()=>++reads===1?old.promise:Promise.resolve({...guide(1),title:'新内容'})})
+      try{m.user.value={id:2};await settle();assert.equal(m.state.guide.title,'新内容');old.resolve(guide(1));await settle();assert.equal(m.state.guide.title,'新内容')}finally{m.unmount()}
     })
-    await t.test('不匹配编号的成功响应不可显示或删除',async()=>{
-      let writes=0;const m=await mountSurface('detail',{get:async()=>guide(2),del:async()=>writes++})
-      try{assert.equal(m.state.guide,null);assert.match(m.state.error,/无法确认/);await m.state.removeGuide();assert.equal(writes,0)}finally{m.unmount()}
-    })
-    await t.test('删除结果未知先核对，重复点击不重发，核对404清掉旧正文',async()=>{
-      let writes=0,removed=false
-      const m=await mountSurface('detail',{get:async()=>{if(removed){const e=Error('攻略不存在');e.status=404;throw e}return guide(1)},del:async()=>{writes++;removed=true;const e=Error('结果未知');e.outcomeUnknown=true;throw e}})
-      try{await m.state.removeGuide();await m.state.removeGuide();assert.equal(writes,1);assert.equal(m.state.deletionUncertain,true);assert.equal(m.state.guide.id,1);await m.state.load();assert.equal(m.state.guide,null);assert.equal(m.state.error,'攻略不存在')}finally{m.unmount()}
-    })
-    await t.test('删除等待保护路由/换号/刷新，确认换攻略后迟到不跳转',async()=>{
-      const pending=deferred(),m=await mountSurface('detail',{get:async path=>guide(Number(path.split('/').at(-1))),del:()=>pending.promise})
-      try{
-        const deleting=m.state.removeGuide();window.confirm=()=>false;assert.equal(m.guards.leave(),false);assert.equal(m.guards.auth(),false)
-        let prevented=false;m.listeners.get('beforeunload')({preventDefault(){prevented=true}});assert(prevented)
-        m.route.params.id='2';await settle();pending.resolve(null);await deleting
-        assert.equal(m.state.guide.id,2);assert.equal(m.state.deleting,false);assert.deepEqual(m.navigations,[])
-      }finally{m.unmount()}
-      assert.equal(m.listeners.size,0);assert.equal(m.guards.auth,undefined)
-    })
-    await t.test('已知删除成功正常离开，不再次确认；卸载后删除迟到不导航',async()=>{
-      let confirmations=0;const m=await mountSurface('detail',{get:async()=>guide(1),del:async()=>null})
-      try{window.confirm=()=>{confirmations++;return true};await m.state.removeGuide();assert.equal(confirmations,1);assert.deepEqual(m.navigations,['/guides'])}finally{m.unmount()}
-      const pending=deferred(),late=await mountSurface('detail',{get:async()=>guide(1),del:()=>pending.promise})
-      const deleting=late.state.removeGuide();late.unmount();pending.resolve(null);await deleting;assert.deepEqual(late.navigations,[])
+    await t.test('不匹配编号和草稿均不可公开显示',async()=>{
+      const m=await mountSurface('detail',{get:async()=>guide(2)})
+      try{assert.equal(m.state.guide,null);assert.match(m.state.error,/无法确认/)}finally{m.unmount()}
+      const draft=await mountSurface('detail',{get:async()=>({...guide(1),is_draft:true})})
+      try{assert.equal(draft.state.guide,null);assert.match(draft.state.error,/未公开/)}finally{draft.unmount()}
     })
     await t.test('旅行选择关闭和重开后迟到列表不能污染新选择',async()=>{
       const old=deferred();let reads=0

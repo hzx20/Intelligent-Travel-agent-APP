@@ -1,3 +1,6 @@
+from datetime import datetime, timezone
+
+from app.db.sharing_models import TripMember
 from test_trips import account
 
 
@@ -33,21 +36,25 @@ def test_reservation_lifecycle_permissions_and_detached_item(client):
     assert c.get(path, headers=owner).json()['items'] == []
 
 
-def test_editor_access_and_read_only_share_excludes_reservations(client):
-    c, _ = client
+def test_historical_reservation_remains_private_to_trip_owner(client):
+    c, sessions = client
     owner, editor = account(c, 'reservation_share_owner'), account(c, 'reservation_share_editor')
     trip = c.post('/api/trips', headers=owner, json={'title':'旅行', 'days':1}).json()
-    tid = trip['id']; path = f'/api/trips/{tid}/reservations'; sharing = f'/api/trips/{tid}/sharing'
-    trip = c.post(path, headers=owner, json={'title':'酒店', 'reference':'private-reference', 'version':trip['version']}).json()
-    view = c.post(f'{sharing}/links', headers=owner, json={'mode':'view'}).json()
-    public = c.post('/api/trip-sharing/view', json={'token':view['token']}).json()
-    assert 'private-reference' not in str(public) and 'reservations' not in public
-    invite = c.post(f'{sharing}/links', headers=owner, json={'mode':'edit'}).json()
-    assert c.post('/api/trip-sharing/accept', headers=editor, json={'token':invite['token']}).status_code == 200
-    record = c.get(path, headers=editor).json()['items'][0]
-    assert record['reference'] == 'private-reference'
-    current = c.get(f'/api/trips/{tid}', headers=editor).json()
-    assert c.patch(f"{path}/{record['id']}", headers=editor, json={'title':'同行更新', 'version':current['version']}).status_code == 200
-    member = c.get(sharing, headers=owner).json()['members'][0]['user_id']
-    assert c.delete(f'{sharing}/members/{member}', headers=owner).status_code == 204
+    tid = trip['id']
+    path = f'/api/trips/{tid}/reservations'
+    created = c.post(path, headers=owner, json={'title': '酒店', 'reference': 'private-reference',
+                                              'version': trip['version']})
+    assert created.status_code == 201, created.text
+    editor_id = c.get('/api/auth/me', headers=editor).json()['id']
+    with sessions() as db:
+        db.add(TripMember(trip_id=tid, user_id=editor_id, role='editor',
+                          joined_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+        db.commit()
+
+    record = c.get(path, headers=owner).json()['items'][0]
+    change = {'title': '同行更新', 'version': created.json()['version']}
     assert c.get(path, headers=editor).status_code == 404
+    assert c.patch(f"{path}/{record['id']}", headers=editor, json=change).status_code == 404
+    assert c.get(path).status_code == 401
+    assert record['reference'] == 'private-reference'
+    assert c.get(path, headers=owner).json()['items'] == [record]

@@ -14,6 +14,7 @@ from app.db.guest_import_models import GuestTripImport
 from app.db.models import User
 from app.db.trip_models import Trip, TripDay, TripItem, TripPlace
 from app.db.reservation_models import TripReservation
+from app.db.trip_expense_models import TripExpense
 from app.routers.auth import get_current_user
 from app.routers.trips import ItemData, PlaceWrite, _serialize, _trip, _validate_date_selection
 from app.services import route_preferences as route_choices
@@ -65,6 +66,17 @@ class GuestReservation(BaseModel):
         return self
 
 
+class GuestExpense(BaseModel):
+    amount_minor: int = Field(strict=True, gt=0, le=100000000000)
+    currency: Literal['CNY', 'USD', 'EUR', 'JPY'] = 'CNY'
+    category: Literal['餐饮', '交通', '住宿', '门票', '购物', '其他'] = '其他'
+    spent_on: date | None = None
+    note: str = Field(default='', max_length=500)
+    item_name: str = Field(default='', max_length=160)
+    day_number: int | None = Field(default=None, ge=1, le=30)
+    location: ReservationLocation | None = None
+
+
 class GuestSnapshot(BaseModel):
     id: str = Field(pattern=r"^guest-[A-Za-z0-9-]{1,74}$", max_length=80)
     version: int = Field(ge=1, le=2147483647)
@@ -80,6 +92,7 @@ class GuestSnapshot(BaseModel):
     days: list[GuestDay] = Field(min_length=1, max_length=30)
     places: list[GuestPlace] = Field(max_length=500)
     reservations: list[GuestReservation] = Field(default_factory=list, max_length=500)
+    expenses: list[GuestExpense] = Field(default_factory=list, max_length=500)
     walking_preferences: WalkingPreferences | None = None
 
     @model_validator(mode='after')
@@ -97,6 +110,13 @@ class GuestSnapshot(BaseModel):
             loc = reservation.location
             if loc and (loc.day_number > len(self.days) or loc.item_index >= len(self.days[loc.day_number - 1].items)):
                 raise ValueError('预订记录关联的行程项目不存在')
+        for expense in self.expenses:
+            loc = expense.location
+            if expense.day_number is not None and expense.day_number > len(self.days):
+                raise ValueError('支出记录关联的日期不存在')
+            if loc and (loc.day_number != expense.day_number or loc.day_number > len(self.days)
+                        or loc.item_index >= len(self.days[loc.day_number - 1].items)):
+                raise ValueError('支出记录关联的行程项目不存在')
         return self
 
 
@@ -116,7 +136,7 @@ class GuestImportIn(BaseModel):
 def guest_import_capabilities(response: Response, user: User = Depends(get_current_user)):
     response.headers['Cache-Control'] = 'no-store'
     return {'reservation_records': True, 'idempotent_import': True, 'status_lookup': True,
-            'walking_preferences': True, 'route_preferences': True}
+            'walking_preferences': True, 'route_preferences': True, 'expense_records': True}
 
 
 def _digest(body):
@@ -131,6 +151,8 @@ def _digest(body):
         snapshot.pop('cover_url')
     if not snapshot['reservations']:
         snapshot.pop('reservations')
+    if not snapshot['expenses']:
+        snapshot.pop('expenses')
     prefs = body.trip.walking_preferences
     active_prefs = prefs.model_dump(exclude_defaults=True) if prefs else {}
     if active_prefs:
@@ -203,6 +225,14 @@ def import_guest(body: GuestImportIn, response: Response, db: Session = Depends(
                     end_date=reservation.end_date.isoformat() if reservation.end_date else None,
                     item_id=linked.id if linked else None, item_name=linked.name if linked else reservation.item_name,
                     reference=reservation.reference.strip(), note=reservation.note.strip()))
+        for expense in data.expenses:
+            day = trip.days[expense.day_number - 1] if expense.day_number else None
+            loc = expense.location
+            linked = day.items[loc.item_index] if loc else None
+            db.add(TripExpense(trip_id=trip.id, day_id=day.id if day else None,
+                    item_id=linked.id if linked else None, item_name=linked.name if linked else expense.item_name,
+                    amount_minor=expense.amount_minor, currency=expense.currency, category=expense.category,
+                    spent_on=expense.spent_on.isoformat() if expense.spent_on else None, note=expense.note.strip()))
         db.add(GuestTripImport(user_id=user.id, guest_id=body.guest_id, guest_version=body.guest_version, trip_id=trip.id, payload_hash=digest))
         db.commit()
     except IntegrityError:

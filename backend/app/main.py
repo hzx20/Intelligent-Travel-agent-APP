@@ -24,20 +24,20 @@ from app.routers.auth import router as auth_router
 from app.routers.catalog import router as catalog_router
 from app.routers.channel_inventory import router as channel_inventory_router
 from app.routers.travel_data import router as travel_data_router
-from app.routers.guides import router as guides_router
+from app.routers.guides import public_router as guides_router
 from app.routers.hotels import router as hotels_router
 from app.routers.map import router as map_router
 from app.routers.me import router as me_router
 from app.routers.metrics import router as metrics_router
 from app.routers.planner import router as planner_router
 from app.routers.spots import router as spots_router
+from app.routers.spot_guides import router as spot_guides_router
 from app.routers.trips import router as trips_router
 from app.routers import trips as trips_module
 from app.routers.trip_expenses import router as trip_expenses_router
 from app.routers.trip_imports import router as trip_imports_router
 from app.routers.trip_guest_import import router as trip_guest_import_router
 from app.routers.trip_plan_import import router as trip_plan_import_router
-from app.routers.trip_sharing import router as trip_sharing_router
 from app.routers.trip_footprints import router as trip_footprints_router
 from app.routers.trip_reservations import router as trip_reservations_router
 from app.routers.usage import router as usage_router
@@ -72,6 +72,7 @@ init_db()
 app.include_router(auth_router)
 app.include_router(catalog_router)
 app.include_router(spots_router)
+app.include_router(spot_guides_router)
 app.include_router(guides_router)
 app.include_router(map_router)
 app.include_router(hotels_router)
@@ -85,7 +86,6 @@ app.include_router(trip_plan_import_router)
 app.include_router(trips_router)
 app.include_router(trip_expenses_router)
 app.include_router(trip_imports_router)
-app.include_router(trip_sharing_router)
 app.include_router(trip_footprints_router)
 app.include_router(trip_reservations_router)
 app.include_router(usage_router)

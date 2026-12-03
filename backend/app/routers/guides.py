@@ -21,6 +21,7 @@ from app.routers.auth import get_current_user, get_current_user_optional
 from app.routers.spots import SpotItem
 
 router = APIRouter(prefix="/api/guides", tags=["guides"])
+public_router = APIRouter(prefix="/api/guides", tags=["guides"])
 
 SUMMARY_LEN = 90
 
@@ -253,6 +254,20 @@ def guide_detail(
         images=[i.image_url for i in images],
         spots=[SpotItem.model_validate(s) for s in g.spots],
     )
+
+
+@public_router.get("/{guide_id}", response_model=GuideDetailOut)
+def public_guide_detail(
+    guide_id: int,
+    response: Response,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user_optional),
+):
+    # Historical public links remain readable; private drafts stay private even
+    # when a former author or administrator opens the old public URL.
+    if _load_guide(db, guide_id).is_draft:
+        raise HTTPException(404, "攻略不存在")
+    return guide_detail(guide_id, response, db, user)
 
 
 def _save_images(db: Session, guide: Guide, urls: list[str]):

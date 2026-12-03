@@ -30,14 +30,10 @@ async function mountMe(api={}){
 test('个人中心独立恢复、草稿和账号保护',async t=>{
   const previousWindow=globalThis.window
   try{
-    await t.test('收藏故障不挡住资料和攻略，列表重试保留昵称输入',async()=>{
+    await t.test('个人资料读取失败可重试并保留昵称输入',async()=>{
       let failed=true
-      const api={get:async path=>{if(path.endsWith('/profile'))return profile();if(path.endsWith('/favorites')&&failed)throw Error('收藏故障');return []}}
-      const m=await mountMe(api)
-      try{
-        const s=m.state;assert.equal(s.profile.nickname,'原昵称');assert.equal(s.favoriteState.error,'收藏故障');assert.equal(s.guideState.error,'')
-        s.nickname='未保存';failed=false;await s.loadList('favorites');assert.equal(s.nickname,'未保存');assert.equal(s.baseVersion,1);assert.equal(s.favoriteState.error,'')
-      }finally{m.unmount()}
+      const m=await mountMe({get:async()=>{if(failed)throw Error('资料故障');return profile()}})
+      try{const s=m.state;assert.equal(s.profile,null);assert.equal(s.profileState.error,'资料故障');failed=false;await s.loadProfile();assert.equal(s.profile.nickname,'原昵称');s.nickname='未保存';await s.loadProfile();assert.equal(s.nickname,'未保存');assert.equal(s.baseVersion,1)}finally{m.unmount()}
     })
     await t.test('昵称草稿保护离开、刷新和换号，卸载清理注册',async()=>{
       const m=await mountMe()

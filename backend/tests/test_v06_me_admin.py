@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # backend/
 
 from app.db.models import (  # noqa: E402
-    AiPlan, Comment, Favorite, Guide, Spot, User,
+    AiPlan, Comment, Favorite, Guide, GuideImage, Spot, User,
 )
 from app.security import create_token, hash_password  # noqa: E402
 
@@ -64,10 +64,11 @@ def test_admin_guard(client):
     db = Session()
     _, u1, _, _ = _seed(db)
     db.close()
-    # 普通用户访问后台 → 403
-    assert c.get("/api/admin/users", headers=_auth(u1)).status_code == 403
-    # 未登录 → 401
-    assert c.get("/api/admin/users").status_code == 401
+    for path in ("users", "spots", "guides"):
+        assert c.get(f"/api/admin/{path}", headers=_auth(u1)).status_code == 403
+        assert c.get(f"/api/admin/{path}").status_code == 401
+    assert c.patch("/api/admin/users/1?is_active=false", headers=_auth(u1)).status_code == 403
+    assert c.patch("/api/admin/spots/1", json={"is_free": False}, headers=_auth(u1)).status_code == 403
 
 
 def test_admin_users_and_spots(client):
@@ -78,7 +79,14 @@ def test_admin_users_and_spots(client):
 
     # 用户列表+搜索
     users = c.get("/api/admin/users", params={"keyword": "ellen"}, headers=_auth(admin)).json()
-    assert len(users) == 1 and users[0]["favorite_count"] == 1
+    assert users["total"] == 1 and users["items"][0]["username"] == "ellen"
+    assert "favorite_count" not in users["items"][0]
+    assert c.patch(f"/api/admin/users/{u1.id}", params={"is_active": True, "is_admin": True},
+                   headers=_auth(admin)).status_code == 422
+    assert c.patch(f"/api/admin/users/{u1.id}", params={"is_admin": True},
+                   headers=_auth(admin)).status_code == 422
+    assert c.patch(f"/api/admin/users/{u1.id}", params={"is_active": True},
+                   json={"is_admin": True}, headers=_auth(admin)).status_code == 422
     # 停用 ellen → ella 登录被拒
     r = c.patch(f"/api/admin/users/{u1.id}", params={"is_active": False}, headers=_auth(admin))
     assert r.json()["is_active"] is False
@@ -89,35 +97,76 @@ def test_admin_users_and_spots(client):
 
     # 景点列表
     spots = c.get("/api/admin/spots", headers=_auth(admin)).json()
-    assert len(spots) == 2
-    # 修正免费标记（粗判纠错场景）
-    r2 = c.patch(f"/api/admin/spots/{s1.id}", json={"is_free": False, "price": 55.0},
+    assert spots["total"] == 2 and spots["items"][0]["favorite_count"] == 1
+    assert c.get("/api/admin/spots", params={"page": 2, "page_size": 1},
+                 headers=_auth(admin)).json()["items"][0]["id"] == s2.id
+    assert c.patch(f"/api/admin/spots/{s1.id}", json={"is_free": False, "price": 55.0},
+                   headers=_auth(admin)).status_code == 422
+    assert c.patch(f"/api/admin/spots/{s1.id}", json={"is_free": "false"},
+                   headers=_auth(admin)).status_code == 422
+    r2 = c.patch(f"/api/admin/spots/{s1.id}", json={"is_free": False},
                  headers=_auth(admin)).json()
-    assert r2["is_free"] is False and r2["price"] == 55.0
+    assert r2["is_free"] is False and r2["price"] is None
 
 
-def test_admin_comments_favorites_guides_aiplans(client):
+def test_admin_public_guides_and_removed_features(client):
     c, Session = client
     db = Session()
     admin, u1, s1, _ = _seed(db)
+    guide = db.query(Guide).filter_by(title="杭州一日").one()
+    guide.spots.append(s1)
+    db.add(GuideImage(guide_id=guide.id, image_url="https://example.com/image.jpg", sort_order=0))
+    db.add(Guide(user_id=u1.id, title="私人草稿", content="private", city="杭州", is_draft=True))
+    db.commit()
     db.close()
 
-    # 评论列表 + 软删
-    comments = c.get("/api/admin/comments", headers=_auth(admin)).json()
-    assert comments["total"] == 1 and comments["items"][0]["content"] == "很美"
-    cid = comments["items"][0]["id"]
-    assert c.delete(f"/api/admin/comments/{cid}", headers=_auth(admin)).status_code == 204
-    assert c.get("/api/admin/comments", headers=_auth(admin)).json()["total"] == 0
-    assert c.delete("/api/admin/comments/99999", headers=_auth(admin)).status_code == 404
-
-    # 收藏记录
-    favs = c.get("/api/admin/favorites", headers=_auth(admin)).json()
-    assert favs["total"] == 1 and favs["items"][0]["username"] == "ellen"
-
-    # 攻略（含作者）
     guides = c.get("/api/admin/guides", headers=_auth(admin)).json()
-    assert len(guides) == 1 and guides[0]["author"] == "ellen" and guides[0]["spots"] == []
+    assert guides["total"] == 1 and guides["items"][0]["author"] == "ellen"
+    assert guides["items"][0]["images"] == ["https://example.com/image.jpg"]
+    assert guides["items"][0]["spots"][0]["name"] == "西湖"
+    assert c.get("/api/admin/guides", params={"keyword": "私人草稿"},
+                 headers=_auth(admin)).json()["total"] == 0
+    for path in ("favorites", "comments", "ai-plans"):
+        assert c.get(f"/api/admin/{path}", headers=_auth(admin)).status_code == 404
+    assert c.delete("/api/admin/comments/1", headers=_auth(admin)).status_code == 404
+    db = Session()
+    assert db.query(Comment).filter_by(is_deleted=False).count() == 1
+    assert db.query(Favorite).count() == 1
+    assert db.query(AiPlan).count() == 1
+    db.close()
 
-    # AI 记录（intent 提取城市）
-    plans = c.get("/api/admin/ai-plans", headers=_auth(admin)).json()
-    assert len(plans) == 1 and plans[0]["intent"] == "杭州" and plans[0]["status"] == "completed"
+
+def test_confirmed_paid_filter_and_free_switch(client):
+    c, Session = client
+    db = Session()
+    admin, _, free, unknown = _seed(db)
+    with_price = Spot(name="已知票价", city="杭州", is_free=False, price=35, amap_id="priced")
+    db.add(with_price)
+    db.commit()
+    priced_id, unknown_id, free_id = with_price.id, unknown.id, free.id
+    db.close()
+
+    def filtered(kind):
+        response = c.get('/api/spots', params={'is_free': kind}).json()
+        return {item['id']: item for item in response['items']}
+
+    assert set(filtered('paid')) == {priced_id}
+    assert c.get(f'/api/spots/{unknown_id}').json()['spot']['fee_status'] == 'unknown'
+    admin_spots = c.get('/api/admin/spots', headers=_auth(admin)).json()['items']
+    assert {s['id']: s['fee_status'] for s in admin_spots} == {
+        free_id: 'free', unknown_id: 'unknown', priced_id: 'paid'}
+    assert c.patch(f'/api/admin/spots/{unknown_id}', json={'is_free': False},
+                   headers=_auth(admin)).json()['fee_status'] == 'paid'
+    assert set(filtered('paid')) == {priced_id, unknown_id}
+    assert filtered('paid')[unknown_id]['price'] is None
+    assert filtered('paid')[unknown_id]['fee_status'] == 'paid'
+    # A later session sees the persisted confirmation, and switching back clears it.
+    db = Session()
+    assert db.get(Spot, unknown_id).paid_confirmed is True
+    db.close()
+    assert c.patch(f'/api/admin/spots/{unknown_id}', json={'is_free': True},
+                   headers=_auth(admin)).json()['fee_status'] == 'free'
+    assert unknown_id not in filtered('paid') and unknown_id in filtered('free')
+    db = Session()
+    assert db.get(Spot, unknown_id).paid_confirmed is False
+    db.close()

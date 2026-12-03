@@ -6,7 +6,7 @@ import { createRenderer, createVNode, nextTick, reactive } from 'vue'
 
 const settle = async () => { await nextTick(); await new Promise(resolve => setImmediate(resolve)); await nextTick() }
 
-async function mountWeather(trip, get) {
+async function mountWeather(trip, get, placeProfiles = {}) {
   globalThis.__personalWeatherApi = { get }
   const { descriptor } = parse(await readFile(new URL('../src/components/FeaturedWeather.vue', import.meta.url), 'utf8'))
   const code = compileScript(descriptor, { id: 'personal-weather-test' }).content
@@ -17,7 +17,7 @@ async function mountWeather(trip, get) {
   component.render = () => null
   const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => null,
     nextSibling: () => null, createText: () => ({}), setText() {}, createElement: () => ({}), setElementText() {}, patchProp() {} })
-  const root = {}, node = createVNode(component, { trip, personal: true })
+  const root = {}, node = createVNode(component, { trip, personal: true, placeProfiles })
   renderer.render(node, root)
   await settle()
   return { state: node.component.setupState, unmount() { renderer.render(null, root); delete globalThis.__personalWeatherApi } }
@@ -43,6 +43,38 @@ test('个人天气忽略过期城市结果，并为缺失的日期保留占位',
     await settle()
     assert.equal(view.state.city, '')
     assert.equal(view.state.report, null)
+  } finally {
+    view.unmount()
+  }
+})
+
+test('复制后的精选行程使用地点资料的沿途天气城市，不猜测普通地点', async () => {
+  const requested = []
+  // Saved account and guest items have no weather_city. These profiles have the
+  // same shape returned by /api/featured-places/profile for the 青海 route.
+  const trip = reactive({ id: 'guest-3', destination: '青海省', days: [{ items: [
+    { name: '青海省博物馆' }, { name: '日月山' }, { name: '自定义地点' }, { name: '茶卡盐湖' },
+  ] }] })
+  const profiles = reactive({})
+  const view = await mountWeather(trip, async path => {
+    const city = decodeURIComponent(path.split('city=')[1])
+    requested.push(city)
+    return { ok: false, city, casts: [] }
+  }, profiles)
+  try {
+    assert.deepEqual(view.state.cities, ['青海省'])
+    Object.assign(profiles, { 青海省博物馆: { weather_city: '西宁' }, 日月山: { weather_city: '湟源' }, 茶卡盐湖: { weather_city: '乌兰' } })
+    await settle()
+    assert.deepEqual(view.state.cities, ['西宁', '湟源', '乌兰'])
+    assert.equal(view.state.city, '西宁')
+    view.state.city = '湟源'
+    await settle()
+    profiles['青海湖二郎剑景区'] = { weather_city: '共和' }
+    trip.days[0].items.splice(2, 0, { name: '青海湖二郎剑景区' })
+    await settle()
+    assert.deepEqual(view.state.cities, ['西宁', '湟源', '共和', '乌兰'])
+    assert.equal(view.state.city, '湟源')
+    assert.deepEqual(requested, ['青海省', '西宁', '湟源'])
   } finally {
     view.unmount()
   }

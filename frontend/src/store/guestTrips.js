@@ -112,6 +112,15 @@ function reservationFields(input) {
   return { kind: input.kind, title: text(input.title, '名称', 160, {required: true}).trim(), status: input.status,
     start_date, end_date, item_id, reference: text(input.reference ?? '', '订单号', 150).trim(), note: text(input.note ?? '', '备注', 2000).trim() }
 }
+function expenseFields(input) {
+  const amount_minor = integer(input.amount_minor, '金额', 1, 100000000000)
+  if (!['CNY', 'USD', 'EUR', 'JPY'].includes(input.currency)) fail('币种不正确')
+  if (!['餐饮', '交通', '住宿', '门票', '购物', '其他'].includes(input.category)) fail('支出分类不正确')
+  const day_id = input.day_id == null || input.day_id === '' ? null : integer(input.day_id, '日期标识', 1, Number.MAX_SAFE_INTEGER)
+  const item_id = input.item_id == null || input.item_id === '' ? null : integer(input.item_id, '行程项目标识', 1, Number.MAX_SAFE_INTEGER)
+  return { amount_minor, currency: input.currency, category: input.category, day_id, item_id,
+    spent_on: dateOrNull(input.spent_on), note: text(input.note ?? '', '备注', 500).trim() }
+}
 function combineGuideText(old, addition, max) {
   old = text(old ?? '', '已有内容', max).trim(); addition = addition.trim()
   if (!addition || addition === old || old.split('\n\n').includes(addition)) return old
@@ -203,6 +212,8 @@ export function createGuestTrips(options = {}) {
     }
     if (record.trip.reservations === undefined) record.trip.reservations = []
     if (!Array.isArray(record.trip.reservations)) fail('本地预订记录格式异常，请勿清除浏览器数据', 500)
+    if (record.trip.expenses === undefined) record.trip.expenses = []
+    if (!Array.isArray(record.trip.expenses)) fail('本地支出记录格式异常，请勿清除浏览器数据', 500)
     return record
   }
   const write = (id, record) => {
@@ -223,6 +234,14 @@ export function createGuestTrips(options = {}) {
     const previous = new Map(record.trip.days.filter(day => Object.keys(day.route_preferences || {}).length)
       .map(day => [day.id, new Map(locatedPairs(day).map(({ start, end }) => [routeLegKey(start, end), legIdentity(start, end)]))]))
     fn(record)
+    // Linked expenses follow moved items; deleting an item or day never deletes its expense.
+    const days = new Set(record.trip.days.map(day => day.id))
+    const items = new Map(record.trip.days.flatMap(day => day.items.map(item => [item.id, day.id])))
+    for (const expense of record.trip.expenses) {
+      if (expense.item_id != null && items.has(expense.item_id)) expense.day_id = items.get(expense.item_id)
+      else if (expense.item_id != null) expense.item_id = null
+      if (expense.day_id != null && !days.has(expense.day_id)) expense.day_id = null
+    }
     retainRoutePreferences(record.trip, previous)
     record.trip.version += 1
     record.trip.updated_at = clock()
@@ -492,6 +511,49 @@ export function createGuestTrips(options = {}) {
         record.trip.reservations.splice(index, 1)
       })
     },
+    async listExpenses(id) {
+      const items = copy(read(id).trip.expenses), totals = {}
+      for (const item of items) totals[item.currency] = (totals[item.currency] || 0) + item.amount_minor
+      return {items, totals}
+    },
+    async addExpense(id, input) {
+      const data = expenseFields(input)
+      return change(id, input.version, record => {
+        if (record.trip.expenses.length >= 500) fail('支出记录最多 500 条')
+        let item_name = ''
+        if (data.day_id !== null) dayOf(record.trip, data.day_id)
+        if (data.item_id !== null) {
+          if (data.day_id === null) fail('关联安排时需要选择日期')
+          const found = itemOf(record.trip, data.item_id)
+          if (found.day.id !== data.day_id) fail('所选行程安排不存在', 404)
+          item_name = found.item.name
+        }
+        record.trip.expenses.unshift({id: record.nextId++, ...data, item_name, created_at: clock()})
+      })
+    },
+    async updateExpense(id, expenseId, input) {
+      const data = expenseFields(input)
+      return change(id, input.version, record => {
+        const row = record.trip.expenses.find(x => x.id === expenseId)
+        if (!row) fail('支出记录不存在', 404)
+        if (data.day_id !== null) dayOf(record.trip, data.day_id)
+        let item_name = row.item_id === null && data.item_id === null && row.day_id === data.day_id ? row.item_name : ''
+        if (data.item_id !== null) {
+          if (data.day_id === null) fail('关联安排时需要选择日期')
+          const found = itemOf(record.trip, data.item_id)
+          if (found.day.id !== data.day_id) fail('所选行程安排不存在', 404)
+          item_name = found.item.name
+        }
+        Object.assign(row, data, {item_name})
+      })
+    },
+    async deleteExpense(id, expenseId, input) {
+      return change(id, input.version, record => {
+        const index = record.trip.expenses.findIndex(x => x.id === expenseId)
+        if (index < 0) fail('支出记录不存在', 404)
+        record.trip.expenses.splice(index, 1)
+      })
+    },
     async addPlace(id, input) {
       const data = placeFields(input)
       return change(id, input.version, record => {
@@ -578,9 +640,25 @@ export function createGuestTrips(options = {}) {
         const {item_id, ...data} = fields
         return {...data, item_name, location}
       })
+      if (record.trip.expenses.length > 500) fail('本地支出记录过多', 500)
+      const expenses = record.trip.expenses.map(row => {
+        validId(row.id)
+        const fields = expenseFields(row), item_name = text(row.item_name, '关联安排名称', 160)
+        const day = fields.day_id === null ? null : dayOf(record.trip, fields.day_id)
+        let location = null
+        if (fields.item_id !== null) {
+          const found = itemOf(record.trip, fields.item_id)
+          if (!day || found.day.id !== day.id) fail('本地支出关联的日期不正确', 500)
+          location = {day_number: found.day.day_number, item_index: found.index}
+        }
+        const {day_id, item_id, ...data} = fields
+        return {...data, item_name, day_number: day?.day_number ?? null, location}
+      })
       if (record.nextId <= Math.max(...ids)) fail('本地行程序号异常', 500)
       const trip = copy(record.trip)
       trip.reservations = reservations
+      if (expenses.length) trip.expenses = expenses
+      else delete trip.expenses
       if ('walking_preferences' in trip) trip.walking_preferences = walkingPreferences(trip.walking_preferences)
       for (const day of trip.days) {
         const choices = day.route_preferences || {}

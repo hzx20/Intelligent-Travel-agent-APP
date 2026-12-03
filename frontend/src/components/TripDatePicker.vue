@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { dateWindowFits } from '../utils/tripDates'
 
 const props = defineProps({ trip: { type: Object, required: true }, busy: Boolean })
-const emit = defineEmits(['close', 'confirm'])
+const emit = defineEmits(['close', 'confirm', 'dirty'])
 const mode = ref(props.trip.date_mode || (props.trip.start_date ? 'specific' : 'flexible'))
 const selected = ref(props.trip.start_date || '')
 const dayCount = ref(props.trip.days.length)
@@ -42,7 +42,12 @@ function monthWindow(value) {
   const [year, month] = value.split('-').map(Number)
   return [iso(new Date(year, month - 1, 1)), iso(new Date(year, month, 0))]
 }
-watch([mode, selected, dayCount, kind, rangeStart, rangeEnd, monthInput, weekDate], () => { message.value = '' })
+const dateFields = [mode, selected, dayCount, kind, rangeStart, rangeEnd, monthInput, weekDate]
+const initialFields = JSON.stringify(dateFields.map(field => field.value))
+watch(dateFields, () => {
+  message.value = ''
+  emit('dirty', JSON.stringify(dateFields.map(field => field.value)) !== initialFields)
+}, { flush: 'sync' })
 function confirm() {
   let from = null, to = null
   if (mode.value === 'specific' && !selected.value) { message.value = '请选择出发日期'; return }

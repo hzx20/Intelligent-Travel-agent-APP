@@ -14,7 +14,8 @@ def _seed(db):
     for i in range(8):
         s = Spot(name=f"成都景点{i}", city="成都", district="青羊区",
                  tags=f"标签{i},公园" if i % 2 == 0 else f"标签{i}",
-                 is_free=(i % 3 == 0), amap_id=f"C{i}", lng=104.0, lat=30.6)
+                 is_free=(i % 3 == 0), price=40 if i % 3 != 0 else None,
+                 amap_id=f"C{i}", lng=104.0, lat=30.6)
         spots.append(s)
     for i in range(6):
         spots.append(Spot(name=f"杭州景点{i}", city="杭州", district="西湖区",
@@ -53,6 +54,11 @@ def test_list_filter_and_paging(client):
     # 免费筛选：i%3==0 → 0,3,6 三条成都免费 + 杭州全免费 6 条 = 9
     assert c.get("/api/spots", params={"is_free": "free"}).json()["total"] == 9
     assert c.get("/api/spots", params={"is_free": "paid"}).json()["total"] == 5
+    db = Session()
+    db.add(Spot(name="票价未知", city="成都", is_free=False, price=None, amap_id="unknown-price"))
+    db.commit()
+    db.close()
+    assert c.get("/api/spots", params={"is_free": "paid"}).json()["total"] == 5
 
 
 def test_hot_by_favorites(client):
@@ -87,7 +93,7 @@ def test_for_you_guest_and_logged_in(client):
     assert c.get("/api/spots/for-you").status_code == 401
 
 
-def test_detail_with_count_and_comments(client):
+def test_detail_with_count_without_historical_comments(client):
     c, Session = client
     db = Session()
     spots, _, _ = _seed(db)
@@ -97,7 +103,9 @@ def test_detail_with_count_and_comments(client):
     assert r.status_code == 200
     body = r.json()
     assert body["favorite_count"] == 1
-    assert body["comments"][0]["content"] == "很值得逛"
-    assert body["comments"][0]["username"] == "alice"
+    assert "comments" not in body
+    db = Session()
+    assert db.query(Comment).filter_by(spot_id=sid).count() == 1
+    db.close()
     assert body["source"] == "高德地图开放平台"
     assert c.get("/api/spots/99999").status_code == 404

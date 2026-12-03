@@ -83,6 +83,7 @@ def test_legacy_import_hash_compatible_with_empty_reservations(client):
     previous_snapshot = GuestSnapshot.model_validate(body['trip']).model_dump(mode='json')
     previous_snapshot.pop('cover_url')
     previous_snapshot.pop('reservations')
+    previous_snapshot.pop('expenses')
     previous_snapshot.pop('walking_preferences')
     for key in ('date_mode', 'flexible_kind', 'flexible_start', 'flexible_end'):
         previous_snapshot.pop(key)
@@ -97,6 +98,40 @@ def test_legacy_import_hash_compatible_with_empty_reservations(client):
     second = c.post('/api/trips/import-guest', headers=owner, json=body)
     assert second.status_code == 200 and second.json()['already_imported']
     assert c.get('/api/trips/guest-import-capabilities', headers=owner).json()['reservation_records'] is True
+
+
+def test_expenses_copy_atomically_keep_links_and_bind_snapshot(client):
+    c, _ = client
+    owner = account(c, 'guest_expenses_owner')
+    body = sample()
+    body['trip']['expenses'] = [
+        {'amount_minor': 1250, 'currency': 'CNY', 'category': '门票', 'spent_on': '2026-12-01',
+         'note': '票', 'day_number': 1, 'location': {'day_number': 1, 'item_index': 0}},
+        {'amount_minor': 500, 'currency': 'JPY', 'item_name': '已删除安排', 'day_number': 2},
+    ]
+    path = '/api/trips/import-guest'
+    invalid = deepcopy(body)
+    invalid['trip']['expenses'][0]['location']['item_index'] = 99
+    assert c.post(path, headers=owner, json=invalid).status_code == 422
+    assert c.get('/api/trips', headers=owner).json()['items'] == []
+    assert c.get('/api/trips/guest-import-capabilities', headers=owner).json()['expense_records'] is True
+    copied = c.post(path, headers=owner, json=body)
+    assert copied.status_code == 200, copied.text
+    trip = copied.json()['trip']
+    ledger = c.get(f"/api/trips/{trip['id']}/expenses", headers=owner).json()
+    assert ledger['totals'] == {'CNY': 1250, 'JPY': 500}
+    linked = next(row for row in ledger['items'] if row['currency'] == 'CNY')
+    detached = next(row for row in ledger['items'] if row['currency'] == 'JPY')
+    assert linked['day_id'] == trip['days'][0]['id'] and linked['item_id'] == trip['days'][0]['items'][0]['id']
+    assert linked['item_name'] == '西湖' and linked['spent_on'] == '2026-12-01'
+    assert detached['day_id'] == trip['days'][1]['id'] and detached['item_id'] is None
+    assert detached['item_name'] == '已删除安排'
+    assert c.post(path, headers=owner, json=body).json()['already_imported']
+    changed = deepcopy(body)
+    changed['trip']['expenses'][0]['amount_minor'] += 1
+    assert c.post(path, headers=owner, json=changed).status_code == 409
+    assert c.post(path + '/check', headers=owner, json=changed).status_code == 409
+    assert len(c.get(f"/api/trips/{trip['id']}/expenses", headers=owner).json()['items']) == 2
 
 
 def test_import_copies_walking_preferences_and_binds_them_to_the_original_version(client):

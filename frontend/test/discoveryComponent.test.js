@@ -14,7 +14,7 @@ async function mount(file,api={},router={}){
   const code=compileScript(descriptor,{id:'discovery-test'}).content
     .replace(/from ['"]vue['"]/g,`from ${JSON.stringify(import.meta.resolve('vue'))}`)
     .replace(/import \{[^\n]+\} from ['"]vue-router['"]/,`const useRouter=()=>globalThis.__discovery.router,useRoute=()=>globalThis.__discovery.route,onBeforeRouteLeave=f=>globalThis.__discovery.guards.leave=f`)
-    .replace(/import (SpotCard|PlannerHero|RegionPicker|TripMap|FootprintPhoto) from [^\n]+/g,(_,name)=>`const ${name}={}`)
+    .replace(/import (SpotCard|SpotFavorites|PlannerHero|RegionPicker|TripMap|FootprintPhoto) from [^\n]+/g,(_,name)=>`const ${name}={}`)
     .replace(/import \{\s*api\s*\} from ['"]\.\.\/api['"]/, 'const api=globalThis.__discovery.api')
     .replace(/import \{\s*useAuth\s*\} from ['"]\.\.\/store\/auth['"]/, 'const useAuth=()=>({user:globalThis.__discovery.user,openLogin(){}})')
     .replace(/import \{\s*registerAuthChangeGuard\s*\} from ['"]\.\.\/store\/authChangeGuard['"]/, 'const registerAuthChangeGuard=f=>{globalThis.__discovery.guards.auth=f;return ()=>delete globalThis.__discovery.guards.auth}')
@@ -51,4 +51,24 @@ test('灵感和规划入口组件行为',async t=>{
       try{m.user.value={id:1};await tick();m.s.city='杭州';m.s.tripId='4';m.s.selected=1;fail=true;await m.s.resource.load();assert.equal(m.s.records.length,1);assert.equal(m.s.city,'杭州');assert.equal(m.s.selected,1);m.user.value=null;await tick();assert.equal(m.s.records.length,0);assert.equal(m.s.city,'');assert.equal(m.s.selected,null)}finally{m.unmount()}
     })
   }finally{globalThis.window=oldWindow;delete globalThis.__discovery}
+})
+
+test('地点探索使用实际城市，换号后拒绝旧推荐',async()=>{
+  const oldWindow=globalThis.window,late=deferred(),requests=[]
+  const m=await mount('views/SpotsView.vue',{get:async path=>{
+    requests.push(path)
+    if(path.includes('regions'))return {cities:[{city:'苏州',districts:[],count:1}],total:1}
+    if(path.includes('for-you?'))return late.promise
+    return {items:[spot],total:1,page:1,page_size:12}
+  }})
+  try{
+    assert.deepEqual(m.s.CITIES,['','苏州'])
+    assert(requests.some(p=>p.includes('for-you-guest')))
+    m.user.value={id:1};await tick()
+    m.user.value=null;await tick()
+    late.resolve({items:[{...spot,name:'旧账号推荐'}],total:1,page:1,page_size:12});await tick()
+    assert.equal(m.s.recommendations.state.data.items[0].name,'景点')
+    m.s.city='苏州';m.s.mode='paid';m.s.keyword='园林';await m.s.search()
+    assert.deepEqual(m.navigations.at(-1).query,{keyword:'园林',city:'苏州',is_free:'paid'})
+  }finally{m.unmount();globalThis.window=oldWindow;delete globalThis.__discovery}
 })

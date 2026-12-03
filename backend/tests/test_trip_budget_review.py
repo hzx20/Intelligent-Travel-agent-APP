@@ -1,6 +1,9 @@
 import json
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 
 from app.db.models import AiPlan
+from app.db.sharing_models import TripMember, TripShareLink
 from app.services.trip_budget import from_plan
 from test_trips import account
 
@@ -24,6 +27,14 @@ def test_travel_conversion_retains_reference_but_never_seeds_quotes(client):
     response = c.post(conversion, headers=owner, json=identity)
     assert response.status_code == 201, response.text
     trip = response.json()['trip']
+    other_id = c.get('/api/auth/me', headers=other).json()['id']
+    token = 'b' * 43
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with sessions() as db:
+        db.add(TripMember(trip_id=trip['id'], user_id=other_id, role='editor', joined_at=now))
+        db.add(TripShareLink(trip_id=trip['id'], mode='view', token_hash=sha256(token.encode()).hexdigest(),
+                             created_at=now, expires_at=now + timedelta(days=1)))
+        db.commit()
     reference = {'limit_minor':300000,'subtotal_minor':0,'unpriced_items':14,'unlisted_categories':['住宿']}
     assert trip['budget_review'] == {'reference':reference}
     root = f"/api/trips/{trip['id']}"
@@ -44,13 +55,11 @@ def test_travel_conversion_retains_reference_but_never_seeds_quotes(client):
     assert current['budget_review']['checklist_scope'] == {'start_date':'2026-11-21','destination':'杭州','days':1}
     assert c.patch(url, headers=owner, json=payload).status_code == 409
     assert c.get(root, headers=owner).json() == current
+    assert c.get(root, headers=other).status_code == 404
     assert 'budget_review' not in c.get('/api/trips', headers=owner).json()['items'][0]
     assert c.get(root+'/expenses', headers=owner).json() == {'items':[],'totals':{}}
-    share = c.post(root+'/sharing/links', headers=owner, json={'mode':'view'})
-    assert share.status_code == 201
-    public = c.post('/api/trip-sharing/view', json={'token':share.json()['token']})
-    assert public.status_code == 200
-    assert 'budget_review' not in public.json() and '合成测试' not in public.text
+    public = c.post('/api/trip-sharing/view', json={'token': token})
+    assert public.status_code == 404 and '合成测试' not in public.text
     shifted = c.patch(root, headers=owner, json={'version':current['version'],'start_date':'2026-11-22'}).json()
     assert shifted['budget_review'] == current['budget_review']
     assert c.post(conversion, headers=owner, json=identity).json()['trip'] == shifted

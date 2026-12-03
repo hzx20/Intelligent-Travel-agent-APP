@@ -1,7 +1,9 @@
 """Footprint photos are private, bounded and follow footprint lifecycle."""
 from io import BytesIO
+from datetime import datetime, timezone
 from PIL import Image
 from app.db.footprint_models import FootprintPhoto
+from app.db.sharing_models import TripMember
 from test_trips import account
 
 
@@ -69,24 +71,27 @@ def test_footprint_photo_lifecycle_privacy_and_metadata(client):
         assert db.query(FootprintPhoto).count() == 0
 
 
-def test_photos_stay_private_from_other_trip_editors_and_after_revocation(client):
-    c, _ = client
+def test_photos_stay_private_from_historical_trip_members(client):
+    c, Session = client
     owner, editor = account(c, 'photo_trip_owner'), account(c, 'photo_editor')
     trip = c.post('/api/trips', headers=owner, json={'title': '旅行'}).json()
     trip = c.post(f"/api/trips/{trip['id']}/days/{trip['days'][0]['id']}/items", headers=owner,
                   json={'version':trip['version'], 'name':'西湖'}).json()
-    share = f"/api/trips/{trip['id']}/sharing"
-    invitation = c.post(f'{share}/links', headers=owner, json={'mode':'edit'}).json()
-    assert c.post('/api/trip-sharing/accept', headers=editor, json={'token': invitation['token']}).status_code == 200
-    trip = c.get(f"/api/trips/{trip['id']}", headers=editor).json()
-    trip = c.post(f"/api/trips/{trip['id']}/footprints", headers=editor,
+    editor_id = c.get('/api/auth/me', headers=editor).json()['id']
+    with Session() as db:
+        db.add(TripMember(trip_id=trip['id'], user_id=editor_id, role='editor', joined_at=datetime.now(timezone.utc)))
+        db.commit()
+    trip = c.post(f"/api/trips/{trip['id']}/footprints", headers=owner,
                   json={'version':trip['version'], 'item_id':trip['days'][0]['items'][0]['id']}).json()
-    record = c.get(f"/api/trips/{trip['id']}/footprints", headers=editor).json()['items'][0]
+    record = c.get(f"/api/trips/{trip['id']}/footprints", headers=owner).json()['items'][0]
     path = f"/api/trips/{trip['id']}/footprints/{record['id']}/photos"
-    added = c.post(path, headers={**editor, 'Content-Type':'image/jpeg', 'X-Trip-Version':str(trip['version'])}, content=photo_bytes())
+    added = c.post(path, headers={**owner, 'Content-Type':'image/jpeg', 'X-Trip-Version':str(trip['version'])}, content=photo_bytes())
     assert added.status_code == 201
-    photo_id = c.get(f"/api/trips/{trip['id']}/footprints", headers=editor).json()['items'][0]['photo_ids'][0]
-    assert c.get(f'{path}/{photo_id}', headers=owner).status_code == 404
-    member = c.get(share, headers=owner).json()['members'][0]
-    assert c.delete(f"{share}/members/{member['user_id']}", headers=owner).status_code == 204
+    photo_id = c.get(f"/api/trips/{trip['id']}/footprints", headers=owner).json()['items'][0]['photo_ids'][0]
+    assert c.get(f'{path}/{photo_id}', headers=owner).status_code == 200
+    assert c.get(f"/api/trips/{trip['id']}", headers=editor).status_code == 404
     assert c.get(f'{path}/{photo_id}', headers=editor).status_code == 404
+    assert c.post(path, headers={**editor, 'Content-Type':'image/jpeg', 'X-Trip-Version':str(added.json()['version'])}, content=photo_bytes()).status_code == 404
+    with Session() as db:
+        assert db.query(TripMember).filter_by(trip_id=trip['id'], user_id=editor_id).count() == 1
+        assert db.get(FootprintPhoto, photo_id) is not None

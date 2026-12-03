@@ -56,6 +56,13 @@ test('首页独立列表、原次转换及账号隔离',async t=>{
     await x.home.begin('plan',plan);assert.equal(writes,0);assert.equal(x.home.operation.value,null)
     const y=setup({get:async()=>({}),post:async()=>{writes++}});await y.home.begin('plan',plan);assert.equal(writes,0);assert.match(y.home.operation.value.error,/不支持/);x.home.dispose();y.home.dispose()
   })
+  await t.test('旧服务缺少账本复制能力时保留本机原件且不发送',async()=>{
+    let writes=0
+    const withExpense=structuredClone(snapshot);withExpense.trip.expenses=[{id:10,amount_minor:100,currency:'CNY'}]
+    const x=setup({post:async()=>{writes++}},{prepareMigration:async()=>withExpense})
+    await x.home.begin('local',{id:'guest-test',title:'本机'})
+    assert.equal(writes,0);assert.match(x.home.operation.value.error,/无法复制旅行记账/);x.home.dispose()
+  })
   await t.test('快照准备期间重复点击不会重复准备和提交',async()=>{
     let prepares=0,writes=0;const p=deferred(),x=setup({post:async()=>{writes++;throw Error('未知')}},{prepareMigration:()=>{prepares++;return p.promise}})
     const a=x.home.begin('local',{id:'guest-test',title:'本机'});await x.home.begin('local',{id:'guest-test',title:'本机'});p.resolve(snapshot);await a

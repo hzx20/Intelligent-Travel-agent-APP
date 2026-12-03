@@ -47,6 +47,8 @@ def _add_missing_columns():
     insp = inspect(engine)
     tables = insp.get_table_names()
     with engine.begin() as conn:
+        if 'spots' in tables and 'paid_confirmed' not in {c['name'] for c in insp.get_columns('spots')}:
+            conn.execute(text('ALTER TABLE spots ADD COLUMN paid_confirmed BOOLEAN NOT NULL DEFAULT 0'))
         if 'users' in tables:
             existing = {c['name'] for c in insp.get_columns('users')}
             if 'profile_version' not in existing:

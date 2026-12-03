@@ -1,28 +1,17 @@
 <script setup>
-/** 攻略详情（v0.8）：图片画廊 + 纯正文两区块 + 关联景点胶囊（对齐原型第 6 页） */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+/** 保留已有公开攻略链接，仅展示内容与关联地点。 */
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { api } from '../api'
 import { useAuth } from '../store/auth'
-import { registerAuthChangeGuard } from '../store/authChangeGuard'
-import { guardTripUnload } from '../utils/tripDraftGuard'
 
 const route = useRoute()
-const router = useRouter()
 const guide = ref(null)
 const error = ref('')
 const gi = ref(0) // 当前画廊图片下标
 const { user } = useAuth()
-const actionError = ref(''), deleting = ref(false)
-const deletionUncertain = ref(false)
-const deletionStatus = ref(null)
-let generation = 0, unregisterAuthGuard = null
-function confirmDeparture() { return !deleting.value || window.confirm('删除请求仍在处理，离开后请在“我的攻略”核对结果。确定离开吗？') }
-function beforeUnload(event) { guardTripUnload(event,false,deleting.value) }
-onBeforeRouteLeave(confirmDeparture)
-onBeforeRouteUpdate(confirmDeparture)
-onMounted(() => { window.addEventListener('beforeunload',beforeUnload); unregisterAuthGuard = registerAuthChangeGuard(confirmDeparture) })
-onBeforeUnmount(() => { generation++; window.removeEventListener('beforeunload',beforeUnload); unregisterAuthGuard?.() })
+let generation = 0
+onBeforeUnmount(() => { generation++ })
 
 const images = computed(() => {
   if (!guide.value) return []
@@ -40,13 +29,13 @@ function gshow(i) {
 }
 
 async function load() {
-  if (deleting.value) return
   const run = ++generation, id = route.params.id, uid = user.value?.id
-  guide.value = null; error.value = ''; actionError.value = ''; deletionUncertain.value = false
+  guide.value = null; error.value = ''
   try {
     const data = await api.get(`/api/guides/${id}`)
     if (run !== generation || id !== route.params.id || uid !== user.value?.id) return
-    if (data?.id !== Number(id) || typeof data.title !== 'string' || typeof data.content !== 'string' || typeof data.is_owner !== 'boolean' || typeof data.is_draft !== 'boolean' || !Array.isArray(data.spots) || !Array.isArray(data.images)) {
+    if (data?.is_draft === true) throw new Error('这篇攻略未公开，无法查看。')
+    if (data?.id !== Number(id) || typeof data.title !== 'string' || typeof data.content !== 'string' || typeof data.created_at !== 'string' || data.is_draft !== false || !Array.isArray(data.spots) || !Array.isArray(data.images)) {
       throw new Error('无法确认这篇攻略的内容，请重新加载后再试。')
     }
     guide.value = data
@@ -56,44 +45,19 @@ async function load() {
   }
 }
 
-async function removeGuide() {
-  if (deleting.value || deletionUncertain.value || !guide.value?.is_owner) return
-  const {id,version,revision} = guide.value, run = generation
-  if (!Number.isSafeInteger(version) || version < 1 || !revision) { actionError.value = '当前服务不支持安全删除，请更新服务后重新加载。'; return }
-  if (!window.confirm('删除后不可恢复，确定要删除这篇攻略吗？')) return
-  deleting.value = true; actionError.value = ''
-  try {
-    await api.del(`/api/guides/${id}/content?version=${version}&revision=${encodeURIComponent(revision)}`)
-    if (run === generation) {
-      deleting.value = false; guide.value = null
-      const failed = await router.push('/guides')
-      if (failed && run === generation) error.value = '攻略已删除，请返回我的攻略核对。'
-    }
-  } catch (e) {
-    if (run === generation) {
-      actionError.value = e.message; deletionUncertain.value = Boolean(e.outcomeUnknown || e.code?.startsWith('SESSION_'))
-      if (deletionUncertain.value) {
-        await nextTick()
-        if (run === generation) deletionStatus.value?.scrollIntoView({block:'center'})
-      }
-    }
-  } finally { if (run === generation) deleting.value = false }
-}
-
-watch(() => [route.params.id,user.value?.id],() => { generation++; deleting.value = false; load() },{immediate:true,flush:'sync'})
+watch(() => [route.params.id,user.value?.id], load, {immediate:true,flush:'sync'})
 </script>
 
 <template>
   <div class="wrap">
-    <p v-if="error" class="empty" role="alert">{{ error }} <button @click="load">重新加载攻略</button> <router-link to="/me?tab=guides">返回我的攻略</router-link></p>
+    <p v-if="error" class="empty" role="alert">{{ error }} <button @click="load">重新加载攻略</button> <router-link to="/">返回首页</router-link></p>
     <p v-else-if="!guide" class="loading">加载中…</p>
     <template v-else>
-      <div class="crumb">旅游攻略 / <b>{{ guide.title }}</b></div>
+      <div class="crumb"><router-link to="/">首页</router-link> / 旅游攻略 / <b>{{ guide.title }}</b></div>
 
       <div class="arti">
         <h2>
           {{ guide.title }}
-          <span v-if="guide.is_draft" class="draft">草稿</span>
         </h2>
         <div class="by">
           {{ guide.author }} · 发布于 {{ guide.created_at.slice(0, 10) }}
@@ -136,31 +100,21 @@ watch(() => [route.params.id,user.value?.id],() => { generation++; deleting.valu
           >📍 {{ s.name }}</router-link>
         </div>
 
-        <div v-if="guide.is_owner" class="actions">
-          <button class="btn" :disabled="deleting || deletionUncertain" @click="router.push(`/guides/${guide.id}/edit`)">✏️ 编辑</button>
-          <button class="btn ghost" :disabled="deleting || deletionUncertain" @click="removeGuide">{{ deleting ? '删除中…' : '🗑 删除' }}</button>
-        </div>
-        <p v-if="actionError" role="alert">{{ actionError }} <button :disabled="deleting" @click="load">重新加载攻略</button></p>
-        <p v-if="deletionUncertain" ref="deletionStatus" class="delete-status" role="status">删除结果尚未确认，请先重新加载核对。本页已暂停再次删除。<router-link to="/me?tab=guides">查看我的攻略</router-link></p>
       </div>
     </template>
   </div>
 </template>
 
 <style scoped>
-.delete-status{font-size:12px;line-height:1.7;margin-top:12px;color:#8d593d}.delete-status a{color:var(--green);margin-left:8px}.thumb-button{flex-shrink:0;border:0;padding:0;background:none;border-radius:8px;cursor:pointer}.thumb-button .gt{display:block}.actions button{min-height:44px}.actions button:disabled{opacity:.5}.arti p[role=alert]{font-size:13px;line-height:1.7;color:#a33;margin-top:12px}.arti p[role=alert] button,.empty button{min-height:44px;padding:8px 12px;border:1px solid var(--green-border);border-radius:8px;background:white;color:var(--green)}
+.thumb-button{flex-shrink:0;border:0;padding:0;background:none;border-radius:8px;cursor:pointer}.thumb-button .gt{display:block}.empty button{min-height:44px;padding:8px 12px;border:1px solid var(--green-border);border-radius:8px;background:white;color:var(--green)}
 .crumb { font-size: 12.5px; color: var(--text-sub); margin-bottom: 10px; }
+.crumb a { color: var(--green); }
 .crumb b { color: var(--text); }
 .arti {
   background: var(--card); border: 1px solid var(--line);
   border-radius: var(--radius); padding: 20px 22px 24px;
 }
 .arti h2 { font-size: 20px; line-height: 1.45; margin-bottom: 8px; }
-.draft {
-  font-size: 11px; color: #b7791f; background: #fdf3e2;
-  border: 1px solid #f0dcb8; border-radius: 20px; padding: 2px 8px;
-  vertical-align: middle; margin-left: 6px;
-}
 .by { font-size: 12.5px; color: var(--text-sub); margin-bottom: 16px; }
 
 .glabel { font-size: 13px; font-weight: 600; color: #555; margin-bottom: 8px; }
@@ -196,13 +150,6 @@ watch(() => [route.params.id,user.value?.id],() => { generation++; deleting.valu
   color: var(--green); cursor: pointer;
 }
 .lspot:hover { background: #dcefe6; }
-
-.actions { display: flex; gap: 10px; margin-top: 22px; }
-.btn {
-  border: none; border-radius: 9px; padding: 9px 18px;
-  font-size: 13.5px; background: var(--green); color: #fff;
-}
-.btn.ghost { background: #fff; color: #c0392b; border: 1px solid #f0c8c2; }
 
 @media (max-width: 640px) {
   .arti { padding: 16px 14px 20px; }

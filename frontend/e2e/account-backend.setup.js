@@ -18,7 +18,9 @@ export default async function setup(config) {
   const python = process.env.TRAVEL_E2E_PYTHON || fileURLToPath(new URL(
     process.platform === 'win32' ? '../../../.venv-analysis/Scripts/python.exe' : '../../../.venv-analysis/bin/python',
     import.meta.url))
-  const serverArgs = config?.metadata?.guideImportFixture === true
+  const serverArgs = config?.metadata?.adminFixture === true
+    ? [fileURLToPath(new URL('./admin-backend.py',import.meta.url))]
+    : config?.metadata?.guideImportFixture === true
     ? [fileURLToPath(new URL('./guide-import-backend.py',import.meta.url))]
     : config?.metadata?.workspaceFixture === true
     ? [fileURLToPath(new URL('./workspace-backend.py',import.meta.url))]

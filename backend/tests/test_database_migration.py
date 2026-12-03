@@ -34,7 +34,7 @@ def test_legacy_backup_restore_upgrade_is_idempotent_and_preserves_data(tmp_path
         db.add(GuestTripImport(user_id=user.id,guest_id='guest-legacy',guest_version=1,payload_hash='unused',trip_id=trip.id))
         db.commit()
     # Synthesize exactly the legacy shapes handled by _add_missing_columns.
-    missing = {'users':['profile_version'], 'guides':['views','is_draft','version','revision'], 'ai_plans':['title','summary','chat_json','map_json','version','revision','restore_until'],
+    missing = {'users':['profile_version'], 'spots':['paid_confirmed'], 'guides':['views','is_draft','version','revision'], 'ai_plans':['title','summary','chat_json','map_json','version','revision','restore_until'],
                'trips':['walking_preferences', 'budget_review'], 'trip_days':['route_preferences'], 'trip_items':['source', 'location_candidates'], 'guest_trip_imports':['payload_hash']}
     added_tables = ('trip_ai_jobs','trip_proposals','trip_expenses','trip_members','trip_share_links',
                     'footprint_photos','trip_footprints','trip_reservations','trip_creation_requests','guide_creation_requests',
@@ -66,6 +66,8 @@ def test_legacy_backup_restore_upgrade_is_idempotent_and_preserves_data(tmp_path
         with Session(restored) as db:
             assert db.query(User).one().password_hash == 'unchanged-hash'
             assert db.query(User).one().profile_version == 1
+            assert db.query(Spot).one().paid_confirmed is False
+            assert db.query(Spot).one().fee_status == 'unknown'
             assert db.query(Guide).one().views == 0
             assert db.query(Guide).one().is_draft is False
             assert db.query(Guide).one().version == 1
@@ -79,11 +81,17 @@ def test_legacy_backup_restore_upgrade_is_idempotent_and_preserves_data(tmp_path
             assert db.query(Trip).one().budget_review == {}
             assert db.query(TripDay).one().route_preferences == {}
             assert db.query(GuestTripImport).one().payload_hash == ''
+            db.query(Spot).one().paid_confirmed = True
+            db.commit()
+        database.init_db()
+        with Session(restored) as db:
+            assert db.query(Spot).one().paid_confirmed is True
+            assert db.query(Spot).one().fee_status == 'paid'
         app = FastAPI()
         from app.routers.trip_plan_import import router as plan_conversion_router
         app.include_router(plan_conversion_router)
         app.include_router(trip_router)
-        from app.routers.guides import router as guide_router
+        from app.routers.guides import public_router as guide_router
         app.include_router(guide_router)
         from app.routers.me import router as me_router
         app.include_router(me_router)
@@ -127,13 +135,12 @@ def test_legacy_backup_restore_upgrade_is_idempotent_and_preserves_data(tmp_path
             converted=c.post(f'/api/trips/from-plan/{fresh_id}/convert',json=conversion_body)
             assert converted.status_code==201
             assert c.post(f'/api/trips/from-plan/{fresh_id}/convert',json=conversion_body).json()['trip']['id']==converted.json()['trip']['id']
-            guide_body = {'title':'升级后攻略','content':'保留正文','version':1,'revision':guide_revision}
-            changed = c.patch('/api/guides/1/content',json=guide_body)
-            assert changed.status_code == 200 and changed.json()['version'] == 2
-            guide_body = {'title':'升级后新攻略','content':'新正文','request_id':'22222222-2222-4222-8222-222222222222'}
-            first = c.post('/api/guides/create',json=guide_body)
-            second = c.post('/api/guides/create',json=guide_body)
-            assert first.status_code == 201 and second.status_code == 200 and first.json() == second.json()
+            guide = c.get('/api/guides/1')
+            assert guide.status_code == 200 and guide.json()['content'] == '原始正文'
+            assert c.patch('/api/guides/1/content',json={'title':'变更','content':'变更'}).status_code in (404,405)
+            assert c.post('/api/guides/create',json={'title':'新攻略','content':'新正文'}).status_code in (404,405)
+            with Session(restored) as db:
+                assert db.query(Guide).one().content == '原始正文'
             changed_profile = c.patch('/api/me/profile/edit',json={'nickname':'升级后昵称','version':1})
             assert changed_profile.status_code == 200 and changed_profile.json()['version'] == 2
             assert c.patch('/api/me/profile/edit',json={'nickname':'旧版本覆盖','version':1}).status_code == 409
@@ -141,10 +148,10 @@ def test_legacy_backup_restore_upgrade_is_idempotent_and_preserves_data(tmp_path
             assert old_favorite.status_code == 200 and old_favorite.json()['favorited'] is True and old_favorite.json()['favorite_version'] == 0
             updated_favorite = c.put('/api/spots/1/favorite-state',json={'favorited':False,'version':0})
             assert updated_favorite.status_code == 200 and updated_favorite.json()['favorite_version'] == 1
-            comment_body = {'content':'升级后可靠评论','request_id':'44444444-4444-4444-8444-444444444444'}
-            first_comment = c.post('/api/spots/1/comments/create',json=comment_body)
-            replay_comment = c.post('/api/spots/1/comments/create',json=comment_body)
-            assert first_comment.status_code == 201 and replay_comment.status_code == 200 and first_comment.json() == replay_comment.json()
+            assert 'comments' not in c.get('/api/spots/1').json()
+            assert c.post('/api/spots/1/comments/create',json={'content':'新评论'}).status_code in (404,405)
+            with Session(restored) as db:
+                assert db.query(Comment).one().content == '保留旧评论'
         verify_database(restored_path)
         # Migration ran only on the restored copy, not on its source or backup.
         for path in (legacy_path,snapshot):
@@ -153,6 +160,7 @@ def test_legacy_backup_restore_upgrade_is_idempotent_and_preserves_data(tmp_path
                 assert 'source' not in {c['name'] for c in inspect(engine).get_columns('trip_items')}
                 assert 'revision' not in {c['name'] for c in inspect(engine).get_columns('guides')}
                 assert 'profile_version' not in {c['name'] for c in inspect(engine).get_columns('users')}
+                assert 'paid_confirmed' not in {c['name'] for c in inspect(engine).get_columns('spots')}
             finally: engine.dispose()
     finally:
         restored.dispose()

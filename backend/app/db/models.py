@@ -77,6 +77,7 @@ class Spot(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     is_free: Mapped[bool] = mapped_column(Boolean, default=False)  # 采集时按类型粗判，后台可改
     price: Mapped[float | None] = mapped_column(Float, nullable=True)  # 门票参考价，未知为 NULL
+    paid_confirmed: Mapped[bool] = mapped_column(Boolean, default=False, server_default='0')
     lng: Mapped[float | None] = mapped_column(Float, nullable=True)
     lat: Mapped[float | None] = mapped_column(Float, nullable=True)
     source: Mapped[str] = mapped_column(String(50), default="高德地图开放平台")
@@ -86,6 +87,12 @@ class Spot(Base):
     created_at: Mapped[datetime] = mapped_column(default=now_local)
 
     comments: Mapped[list["Comment"]] = relationship(back_populates="spot", cascade="all, delete-orphan")
+
+    @property
+    def fee_status(self) -> str:
+        if self.is_free:
+            return 'free'
+        return 'paid' if self.paid_confirmed or (self.price is not None and self.price > 0) else 'unknown'
 
 
 class Favorite(Base):

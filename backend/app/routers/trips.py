@@ -9,7 +9,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import delete, exists, or_, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -303,10 +303,7 @@ def _trip(db: Session, user: User, trip_id: int) -> Trip:
 
 
 def _accessible(user_id: int):
-    return (Trip.status != 'deleted') & or_(
-        Trip.user_id == user_id,
-        exists().where(TripMember.trip_id == Trip.id, TripMember.user_id == user_id, TripMember.role == 'editor'),
-    )
+    return (Trip.status != 'deleted') & (Trip.user_id == user_id)
 
 
 def _claim(db: Session, trip: Trip, version: int):

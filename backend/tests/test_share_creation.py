@@ -1,3 +1,4 @@
+"""Retired sharing code runs only in the isolated legacy router fixture."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import hashlib
@@ -5,7 +6,16 @@ import hashlib
 from app.db.sharing_models import TripShareLink
 from app.routers import trip_sharing as sharing
 from app.security import decode_token
+from test_trip_sharing import file_sharing_client
 from test_trips import account
+
+
+def test_production_app_no_longer_publishes_sharing_endpoints(client):
+    c, _ = client
+    response = c.get('/openapi.json')
+    assert response.status_code == 200, response.text
+    prefixes = ('/api/trip-sharing/', '/api/trips/{trip_id}/sharing')
+    assert not any(path.startswith(prefixes) for path in response.json()['paths'])
 
 
 def setup(c):
@@ -14,8 +24,8 @@ def setup(c):
     return owner,f"/api/trips/{trip['id']}/sharing"
 
 
-def test_prepare_has_no_grant_and_replay_preserves_one_hash_only_link(client):
-    c,sessions=client
+def test_prepare_has_no_grant_and_replay_preserves_one_hash_only_link(file_sharing_client):
+    c, sessions, _, _ = file_sharing_client
     owner,path=setup(c)
     response=c.post(path+'/links/prepare',headers=owner,json={'mode':'view'})
     assert response.status_code==200 and response.headers['cache-control']=='no-store'
@@ -38,8 +48,8 @@ def test_prepare_has_no_grant_and_replay_preserves_one_hash_only_link(client):
     assert proof not in info and first.json()['token'] not in info
 
 
-def test_preparation_cannot_cross_account_trip_or_be_tampered(client):
-    c,_=client
+def test_preparation_cannot_cross_account_trip_or_be_tampered(file_sharing_client):
+    c, _, _, _ = file_sharing_client
     owner,path=setup(c)
     stranger=account(c,'prepared_stranger')
     other=c.post('/api/trips',headers=owner,json={'title':'另一旅行'}).json()
@@ -56,8 +66,8 @@ def test_preparation_cannot_cross_account_trip_or_be_tampered(client):
     assert c.post(path+'/links/activate',headers=owner,json={'preparation':login_token}).status_code==422
 
 
-def test_expired_unused_preparation_fails_but_created_result_can_be_recovered(client,monkeypatch):
-    c,sessions=client
+def test_expired_unused_preparation_fails_but_created_result_can_be_recovered(file_sharing_client,monkeypatch):
+    c, sessions, _, _ = file_sharing_client
     owner,path=setup(c)
     now=sharing._now()
     unused=c.post(path+'/links/prepare',headers=owner,json={'mode':'view'}).json()['preparation']
@@ -72,8 +82,8 @@ def test_expired_unused_preparation_fails_but_created_result_can_be_recovered(cl
     with sessions() as db: assert db.query(TripShareLink).count()==1
 
 
-def test_concurrent_activation_and_revocation_never_recreate_link(client):
-    c,sessions=client
+def test_concurrent_activation_and_revocation_never_recreate_link(file_sharing_client):
+    c, sessions, _, _ = file_sharing_client
     owner,path=setup(c)
     proof=c.post(path+'/links/prepare',headers=owner,json={'mode':'view'}).json()['preparation']
     with ThreadPoolExecutor(max_workers=2) as pool:

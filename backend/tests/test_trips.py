@@ -1,11 +1,13 @@
 """The editable trip lifecycle, ownership, concurrency and legacy conversion."""
 import json
 from uuid import uuid4
+from datetime import datetime, timedelta, timezone
 
 from app.db.models import AiPlan
 from app.db.footprint_models import FootprintPhoto, TripFootprint
 from app.db.reservation_models import TripReservation
 from app.db.trip_models import Trip
+from app.db.sharing_models import TripMember, TripShareLink
 
 
 def account(c, name):
@@ -23,11 +25,22 @@ def test_owner_deletes_trip_and_old_links_and_requests_cannot_revive_it(client):
     path = f'/api/trips/{tid}'
     trip = c.post(f'{path}/days/{day}/items', headers=owner, json={'version': 1, 'name': '测试地点'}).json()
     item_id = trip['days'][0]['items'][0]['id']
-    view = c.post(f'{path}/sharing/links', headers=owner, json={'mode': 'view'}).json()['token']
-    invite = c.post(f'{path}/sharing/links', headers=owner, json={'mode': 'edit'}).json()['token']
-    assert c.post('/api/trip-sharing/accept', headers=editor, json={'token': invite}).status_code == 200
-    assert c.get('/api/trips', headers=editor).json()['items'][0]['can_delete'] is False
+    editor_id = c.get('/api/auth/me', headers=editor).json()['id']
+    with Session() as db:
+        db.add(TripMember(trip_id=tid, user_id=editor_id, role='editor', joined_at=datetime.now(timezone.utc)))
+        db.add(TripShareLink(trip_id=tid, token_hash='a' * 64, mode='view',
+                             created_at=datetime.now(timezone.utc), expires_at=datetime.now(timezone.utc) + timedelta(days=1)))
+        db.commit()
+    assert c.post('/api/trip-sharing/view', json={'token': 'legacy-view'}).status_code == 404
+    assert c.post('/api/trip-sharing/accept', headers=editor, json={'token': 'legacy-invite'}).status_code == 404
+    assert c.post(f'{path}/sharing/links', headers=owner, json={'mode': 'view'}).status_code == 404
+    assert c.get('/api/trips', headers=editor).json()['items'] == []
+    assert c.get(path, headers=editor).status_code == 404
+    assert c.patch(path, headers=editor, json={'version': trip['version'], 'title': '同行修改'}).status_code == 404
     assert c.get('/api/trips', headers=owner).json()['items'][0]['can_delete'] is True
+    with Session() as db:
+        assert db.query(TripMember).filter_by(trip_id=tid, user_id=editor_id).count() == 1
+        assert db.query(TripShareLink).filter_by(trip_id=tid).count() == 1
     version = {'version': trip['version']}
     assert c.post(f'{path}/delete', headers=editor, json=version).status_code == 404
     assert c.post(f'{path}/delete', headers=owner, json={'version': 1}).status_code == 409
@@ -43,14 +56,14 @@ def test_owner_deletes_trip_and_old_links_and_requests_cannot_revive_it(client):
     for auth in (editor, owner):
         assert c.get('/api/trips', headers=auth).json()['items'] == []
         assert c.get(path, headers=auth).status_code == 404
-    assert c.post('/api/trip-sharing/view', json={'token': view}).status_code == 404
-    assert c.post('/api/trip-sharing/accept', headers=editor, json={'token': invite}).status_code == 404
+    assert c.post('/api/trip-sharing/view', json={'token': 'legacy-view'}).status_code == 404
+    assert c.post('/api/trip-sharing/accept', headers=editor, json={'token': 'legacy-invite'}).status_code == 404
     assert c.post(f'{path}/sharing/links', headers=owner, json={'mode': 'view'}).status_code == 404
     assert c.post('/api/trips/create', headers=owner, json=request).status_code == 410
     with Session() as db:
         row = db.get(Trip, tid)
         assert row.title == '' and not row.days and not row.places
-        assert all(db.query(model).count() == 0 for model in (TripReservation, TripFootprint, FootprintPhoto))
+        assert all(db.query(model).count() == 0 for model in (TripReservation, TripFootprint, FootprintPhoto, TripMember, TripShareLink))
 
 
 def test_trip_edit_move_and_conflict(client):
@@ -130,7 +143,7 @@ def test_pending_places_and_validation(client):
 
 
 def test_edit_day_theme_with_permissions_and_versions(client):
-    c, _ = client
+    c, Session = client
     owner, other = account(c, 'day_theme_owner'), account(c, 'day_theme_other')
     trip = c.post('/api/trips', headers=owner, json={'title':'旅行', 'days':2}).json()
     tid, day = trip['id'], trip['days'][1]['id']
@@ -144,10 +157,12 @@ def test_edit_day_theme_with_permissions_and_versions(client):
     assert changed['days'][1]['theme'] == '西湖慢游'
     assert c.patch(path, headers=owner, json=data).status_code == 409
     assert c.post(f'{path}/remove', headers=owner, json={'version':changed['version']}).status_code == 409
-    sharing = f'/api/trips/{tid}/sharing'
-    invite = c.post(f'{sharing}/links', headers=owner, json={'mode':'edit'}).json()
-    assert c.post('/api/trip-sharing/accept', headers=other, json={'token':invite['token']}).status_code == 200
-    current = c.get(f'/api/trips/{tid}', headers=other).json()
-    response = c.patch(path, headers=other, json={'version':current['version'], 'theme':''})
+    other_id = c.get('/api/auth/me', headers=other).json()['id']
+    with Session() as db:
+        db.add(TripMember(trip_id=tid, user_id=other_id, role='editor', joined_at=datetime.now(timezone.utc)))
+        db.commit()
+    assert c.get(f'/api/trips/{tid}', headers=other).status_code == 404
+    assert c.patch(path, headers=other, json={'version':changed['version'], 'theme':''}).status_code == 404
+    response = c.patch(path, headers=owner, json={'version':changed['version'], 'theme':''})
     assert response.status_code == 200 and response.json()['days'][1]['theme'] == ''
     assert c.post(f'{path}/remove', headers=owner, json={'version':response.json()['version']}).status_code == 200

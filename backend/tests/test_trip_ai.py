@@ -4,7 +4,7 @@ import asyncio
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from app.db.database import Base, get_db
 from app.db.models import User
+from app.db.sharing_models import TripMember
 from app.main import app
 from app.routers.auth import get_current_user
 from app.services import trip_ai
@@ -218,41 +219,39 @@ def test_background_job_rejects_changes_made_while_generating(client, monkeypatc
         gate.set()
 
 
-def test_background_job_checks_revoked_collaborator_access(client, monkeypatch):
-    c, Session = client
+def test_legacy_editor_cannot_submit_or_resume_historical_jobs(client, monkeypatch):
+    c, sessions = client
     owner, editor = account(c, 'job_share_owner'), account(c, 'job_share_editor')
     trip = setup_trip(c, owner)
-    invite = c.post(f"/api/trips/{trip['id']}/sharing/links", headers=owner, json={'mode': 'edit'}).json()
-    assert c.post('/api/trip-sharing/accept', headers=editor, json={'token': invite['token']}).status_code == 200
-    trip = c.get(f"/api/trips/{trip['id']}", headers=editor).json()
-    started, gate = threading.Event(), threading.Event()
+    editor_id = c.get('/api/auth/me', headers=editor).json()['id']
+    calls = []
 
-    async def slow_chat(messages, **kwargs):
-        started.set()
-        while not gate.is_set():
-            await asyncio.sleep(0.01)
-        return '{"operations":[]}'
+    async def fake_propose(snapshot, request):
+        calls.append(request)
+        return [], []
 
-    monkeypatch.setattr(trip_ai, 'chat', slow_chat)
-    try:
-        path = f"/api/trips/{trip['id']}/ai-jobs"
-        assert c.post(path, headers=editor, json={'version': trip['version'], 'request': '调整'}).status_code == 202
-        assert started.wait(3)
-        member = c.get(f"/api/trips/{trip['id']}/sharing", headers=owner).json()['members'][0]
-        assert c.delete(f"/api/trips/{trip['id']}/sharing/members/{member['user_id']}", headers=owner).status_code == 204
-        gate.set()
-        for _ in range(300):
-            with Session() as db:
-                status = db.query(TripAiJob).one().status
-            if status == 'error':
-                break
-            time.sleep(0.01)
-        assert status == 'error'
-        assert c.get(f'{path}/latest', headers=editor).status_code == 404
-        with Session() as db:
-            assert db.query(TripProposal).count() == 0
-    finally:
-        gate.set()
+    monkeypatch.setattr(trip_ai, 'propose', fake_propose)
+    with sessions() as db:
+        db.add(TripMember(trip_id=trip['id'], user_id=editor_id, role='editor',
+                          joined_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+        job = TripAiJob(user_id=editor_id, trip_id=trip['id'], version=trip['version'],
+                        request='已排队的修改', snapshot_json=json.dumps(trip), status='running',
+                        lease_token='legacy-lease', lease_until=trips._utcnow() + timedelta(minutes=5))
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    path = f"/api/trips/{trip['id']}/ai-jobs"
+    assert c.post(path, headers=editor, json={'version': trip['version'], 'request': '调整'}).status_code == 404
+    assert c.get(f'{path}/latest', headers=editor).status_code == 404
+    asyncio.run(trips._run_ai_job(job_id, 'legacy-lease', sessions))
+    assert calls == []
+    with sessions() as db:
+        job = db.get(TripAiJob, job_id)
+        assert job.status == 'error' and job.snapshot_json == ''
+        assert db.query(TripProposal).count() == 0
+        assert db.query(TripMember).filter_by(trip_id=trip['id'], user_id=editor_id).count() == 1
+    assert c.get(f"/api/trips/{trip['id']}", headers=owner).json() == trip
 
 
 def test_expired_lease_recovers_once_and_fences_old_worker(tmp_path, monkeypatch):

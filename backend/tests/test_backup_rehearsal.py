@@ -1,6 +1,7 @@
 """Run a restored snapshot as a separate application, leaving the live DB alone."""
 import hashlib
 import socket
+import sqlite3
 
 from test_service_restart import running_backend
 from test_trips import account
@@ -58,9 +59,18 @@ def test_online_snapshot_restore_serves_private_data_and_original_attempts(tmp_p
         assert original_ledger['totals'] == {'CNY':1200}
         assert [(row['item_id'], row['amount_minor']) for row in original_ledger['items']] == [(day['items'][0]['id'], 1200)]
         sharing = f"/api/trips/{trip['id']}/sharing"
-        view = live.post(sharing+'/links', headers=owner, json={'mode':'view'}).json()
-        invite = live.post(sharing+'/links', headers=owner, json={'mode':'edit'}).json()
-        assert live.post('/api/trip-sharing/accept', headers=editor, json={'token':invite['token']}).status_code == 200
+        editor_id = live.get('/api/auth/me', headers=editor).json()['id']
+        legacy_token = 'legacy-snapshot-view'
+        token_hash = hashlib.sha256(legacy_token.encode()).hexdigest()
+        with sqlite3.connect(source/'app.db') as db:
+            db.execute("INSERT INTO trip_members (trip_id, user_id, role, joined_at) VALUES (?, ?, 'editor', ?)",
+                       (trip['id'], editor_id, '2026-11-18 00:00:00'))
+            db.execute("INSERT INTO trip_share_links (trip_id, token_hash, mode, created_at, expires_at) VALUES (?, ?, 'view', ?, ?)",
+                       (trip['id'], token_hash, '2026-11-18 00:00:00', '2099-01-01 00:00:00'))
+            db.commit()
+        assert live.post(sharing+'/links', headers=owner, json={'mode':'view'}).status_code in (404, 405)
+        assert live.post('/api/trip-sharing/view', json={'token':legacy_token}).status_code in (404, 405)
+        assert live.get(trip_url, headers=editor).status_code == 404
         baseline = live.get(f"/api/trips/{trip['id']}", headers=owner).json()
         backup_database(source/'app.db', snapshot)
         digest = hashlib.sha256(snapshot.read_bytes()).digest()
@@ -73,11 +83,13 @@ def test_online_snapshot_restore_serves_private_data_and_original_attempts(tmp_p
             assert replay.status_code == 200 and replay.json() == baseline
             assert len(recovered.get('/api/trips', headers=owner).json()['items']) == 1
             assert recovered.get(f"/api/trips/{trip['id']}", headers=stranger).status_code == 404
-            status = recovered.post('/api/trip-sharing/invitation-status', headers=editor, json={'token':invite['token']})
-            assert status.json() == {'state':'joined','trip_id':trip['id'],'role':'editor'}
-            assert recovered.get(f"/api/trips/{trip['id']}/reservations", headers=editor).json()['items'][0]['reference'] == 'RESTORE-PRIVATE'
-            shared = recovered.post('/api/trip-sharing/view', json={'token':view['token']})
-            assert shared.status_code == 200 and 'RESTORE-PRIVATE' not in shared.text
+            assert recovered.get(trip_url, headers=editor).status_code == 404
+            assert recovered.get(trip_url+'/reservations', headers=editor).status_code == 404
+            assert recovered.get(trip_url+'/reservations', headers=owner).json()['items'][0]['reference'] == 'RESTORE-PRIVATE'
+            assert recovered.post('/api/trip-sharing/view', json={'token':legacy_token}).status_code in (404, 405)
+            with sqlite3.connect(restored/'app.db') as db:
+                assert db.execute('SELECT COUNT(*) FROM trip_members WHERE trip_id=? AND user_id=?', (trip['id'], editor_id)).fetchone()[0] == 1
+                assert db.execute('SELECT COUNT(*) FROM trip_share_links WHERE trip_id=? AND token_hash=?', (trip['id'], token_hash)).fetchone()[0] == 1
             restored_photo = recovered.get(photo_url, headers=owner)
             assert restored_photo.status_code == 200 and restored_photo.content == before_photo.content
             assert recovered.get(trip_url, headers=owner).json()['budget_review']['checklist']['entries']['lodging'] == quote
@@ -86,14 +98,8 @@ def test_online_snapshot_restore_serves_private_data_and_original_attempts(tmp_p
             assert recovered.get(trip_url+'/expenses', headers=stranger).status_code == 404
             assert recovered.get(photo_url, headers=editor).status_code == 404
             assert recovered.get(photo_url).status_code == 401
-            member_id = recovered.get(sharing, headers=owner).json()['members'][0]['user_id']
-            assert recovered.delete(f'{sharing}/members/{member_id}', headers=stranger).status_code == 404
-            assert recovered.delete(f'{sharing}/members/{member_id}', headers=owner).status_code == 204
-            assert recovered.get(f"/api/trips/{trip['id']}", headers=editor).status_code == 404
-            assert recovered.post('/api/trip-sharing/invitation-status', headers=editor,
-                                  json={'token':invite['token']}).json() == {'state':'not_joined'}
             changed = recovered.patch(f"/api/trips/{trip['id']}", headers=owner,
-                                      json={'version':baseline['version']+1,'title':'仅恢复副本修改'})
+                                      json={'version':baseline['version'],'title':'仅恢复副本修改'})
             assert changed.status_code == 200
         assert live.get(f"/api/trips/{trip['id']}", headers=owner).json()['title'] == '快照之后的原库修改'
         assert hashlib.sha256(snapshot.read_bytes()).digest() == digest

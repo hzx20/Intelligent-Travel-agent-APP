@@ -44,6 +44,34 @@ def test_expense_lifecycle_and_currency_totals(client):
     assert c.get(path, headers=owner).json()['totals'] == {'JPY': 900}
 
 
+def test_expense_rejects_cross_trip_links_and_fractional_minor_units(client):
+    c, _ = client
+    owner, other = account(c, 'expense_boundary_owner'), account(c, 'expense_boundary_other')
+    trip = c.post('/api/trips', headers=owner, json={'title': '本次旅行', 'days': 1}).json()
+    foreign = c.post('/api/trips', headers=owner, json={'title': '另一次旅行', 'days': 1}).json()
+    foreign_day = foreign['days'][0]['id']
+    foreign = c.post(f"/api/trips/{foreign['id']}/days/{foreign_day}/items", headers=owner,
+                     json={'name': '不能关联的安排', 'version': foreign['version']}).json()
+    foreign_item = foreign['days'][0]['items'][0]['id']
+    path = f"/api/trips/{trip['id']}/expenses"
+    base = {'version': trip['version'], 'amount_minor': 125, 'currency': 'CNY'}
+
+    assert c.post(path, headers=owner, json={**base, 'amount_minor': 1.9}).status_code == 422
+    assert c.post(path, headers=owner, json={**base, 'amount_minor': True}).status_code == 422
+    assert c.post(path, headers=owner, json={**base, 'day_id': foreign_day}).status_code == 404
+    assert c.post(path, headers=owner, json={**base, 'day_id': trip['days'][0]['id'],
+                                             'item_id': foreign_item}).status_code == 404
+    assert c.post(path, headers=owner, json={**base, 'item_id': foreign_item}).status_code == 422
+    assert c.get(path, headers=owner).json() == {'items': [], 'totals': {}}
+
+    added = c.post(path, headers=owner, json=base).json()
+    entry_id = c.get(path, headers=owner).json()['items'][0]['id']
+    edit = {**base, 'version': added['version'], 'amount_minor': 300}
+    assert c.patch(f'{path}/{entry_id}', headers=other, json=edit).status_code == 404
+    assert c.patch(f'{path}/{entry_id}', headers=owner, json={**edit, 'version': trip['version']}).status_code == 409
+    assert c.get(path, headers=owner).json()['totals'] == {'CNY': 125}
+
+
 def test_moving_item_keeps_expense_association_and_actual_date(client, monkeypatch):
     import json
     from app.db.trip_expense_models import TripExpense

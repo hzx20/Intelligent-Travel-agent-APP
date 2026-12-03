@@ -77,36 +77,26 @@ def test_trip_reservation_and_private_photo_survive_service_restart(tmp_path):
         assert before.status_code == 200
         before_bytes = before.content
         sharing_path = f"/api/trips/{trip['id']}/sharing"
-        prepared = c.post(sharing_path+'/links/prepare', headers=auth, json={'mode':'view'})
-        assert prepared.status_code == 200
-        proof = prepared.json()['preparation']
-        activated = c.post(sharing_path+'/links/activate', headers=auth, json={'preparation':proof})
-        assert activated.status_code == 201
-        shared_link = activated.json()
-        guide_creation = {'request_id':'33333333-3333-4333-8333-333333333333','title':'重启攻略','content':'创建正文','is_draft':True}
-        guide_created = c.post('/api/guides/create',headers=auth,json=guide_creation)
-        assert guide_created.status_code == 201
-        guide_id = guide_created.json()['id']
-        guide_updated = c.patch(f'/api/guides/{guide_id}/content',headers=auth,
-                                json={'title':'后续修改','content':'修改正文','version':1,'revision':guide_created.json()['revision']}).json()
-        assert guide_updated['version'] == 2
+        assert c.post(sharing_path+'/links/prepare',headers=auth,json={'mode':'view'}).status_code in (404,405)
+        assert c.post('/api/guides/create',headers=auth,json={'title':'新攻略','content':'正文'}).status_code in (404,405)
         changed_profile = c.patch('/api/me/profile/edit',headers=auth,json={'nickname':'重启后保留昵称','version':1})
         assert changed_profile.status_code == 200 and changed_profile.json()['version'] == 2
         from sqlalchemy import create_engine
         from sqlalchemy.orm import Session
-        from app.db.models import Spot
+        from app.db.models import Spot, Guide, User
         seed_engine = create_engine(f"sqlite:///{data_dir/'app.db'}")
         try:
             with Session(seed_engine) as db:
                 spot = Spot(name='重启收藏景点',city='杭州',amap_id='restart-spot')
-                db.add(spot); db.commit(); spot_id = spot.id
+                db.add(spot); db.flush(); spot_id = spot.id
+                owner = db.query(User).filter_by(username='restart_photo').one()
+                guide = Guide(user_id=owner.id,title='已有公开攻略',content='重启后保留',city='杭州',is_draft=False)
+                db.add(guide); db.commit(); guide_id = guide.id
         finally: seed_engine.dispose()
         favorite_body = {'favorited':True,'version':0}
         favorite_saved = c.put(f'/api/spots/{spot_id}/favorite-state',headers=auth,json=favorite_body)
         assert favorite_saved.status_code == 200
-        comment_body = {'content':'重启后同一评论','request_id':'55555555-5555-4555-8555-555555555555','rating':3}
-        comment_saved = c.post(f'/api/spots/{spot_id}/comments/create',headers=auth,json=comment_body)
-        assert comment_saved.status_code == 201
+        assert c.post(f'/api/spots/{spot_id}/comments/create',headers=auth,json={'content':'评论'}).status_code in (404,405)
     assert (data_dir/'app.db').is_file()
     with running_backend(data_dir,port) as c:
         loaded = c.get(f"/api/trips/{trip['id']}",headers=auth)
@@ -114,22 +104,18 @@ def test_trip_reservation_and_private_photo_survive_service_restart(tmp_path):
         replayed = c.post('/api/trips/create', headers=auth, json=creation)
         assert replayed.status_code == 200 and replayed.json() == saved_trip
         assert len(c.get('/api/trips', headers=auth).json()['items']) == 1
-        recovered = c.post(sharing_path+'/links/activate', headers=auth, json={'preparation':proof})
-        assert recovered.status_code == 200 and recovered.json() == shared_link
-        assert len(c.get(sharing_path, headers=auth).json()['links']) == 1
-        guide_replayed = c.post('/api/guides/create',headers=auth,json=guide_creation)
-        assert guide_replayed.status_code == 200 and guide_replayed.json() == guide_updated
-        loaded_guide = c.get(f'/api/guides/{guide_id}',headers=auth).json()
-        assert loaded_guide['content'] == '修改正文' and loaded_guide['version'] == 2
-        assert len(c.get('/api/me/guides',headers=auth).json()) == 1
+        assert c.get(sharing_path,headers=auth).status_code in (404,405)
+        loaded_guide = c.get(f'/api/guides/{guide_id}')
+        assert loaded_guide.status_code == 200 and loaded_guide.json()['content'] == '重启后保留'
+        assert c.post('/api/guides/create',headers=auth,json={'title':'新攻略','content':'正文'}).status_code in (404,405)
         restored_profile = c.get('/api/me/profile',headers=auth)
         assert restored_profile.status_code == 200 and restored_profile.json()['nickname'] == '重启后保留昵称'
         assert restored_profile.json()['version'] == 2
         assert c.get('/api/auth/me',headers=auth).json()['profile_version'] == 2
         favorite_replay = c.put(f'/api/spots/{spot_id}/favorite-state',headers=auth,json=favorite_body)
         assert favorite_replay.status_code == 200 and favorite_replay.json() == favorite_saved.json()
-        comment_replay = c.post(f'/api/spots/{spot_id}/comments/create',headers=auth,json=comment_body)
-        assert comment_replay.status_code == 200 and comment_replay.json() == comment_saved.json()
+        assert 'comments' not in c.get(f'/api/spots/{spot_id}',headers=auth).json()
+        assert c.post(f'/api/spots/{spot_id}/comments/create',headers=auth,json={'content':'评论'}).status_code in (404,405)
         reservations = c.get(f"/api/trips/{trip['id']}/reservations",headers=auth).json()['items']
         assert reservations[0]['reference'] == 'TEST-RESTART'
         assert reservations[0]['item_id'] == item_id

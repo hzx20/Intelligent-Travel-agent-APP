@@ -108,11 +108,10 @@ def test_edit_invitation_requires_explicit_login_and_can_be_removed(sharing_clie
         assert db.query(TripMember).count() == 0
     accept = c.post('/api/trip-sharing/accept', headers=editor, json={'token': token})
     assert accept.status_code == 200 and accept.json() == {'trip_id': trip_id, 'role': 'editor'}
-    assert [t['id'] for t in c.get('/api/trips', headers=editor).json()['items']] == [trip_id]
-    editable = c.get(f'/api/trips/{trip_id}', headers=editor).json()
-    editable = c.patch(f'/api/trips/{trip_id}', headers=editor,
-                       json={'version': editable['version'], 'title': '同行修改'}).json()
-    assert c.get(f'/api/trips/{trip_id}', headers=owner).json()['title'] == '同行修改'
+    assert c.get('/api/trips', headers=editor).json()['items'] == []
+    assert c.get(f'/api/trips/{trip_id}', headers=editor).status_code == 404
+    assert c.patch(f'/api/trips/{trip_id}', headers=editor,
+                   json={'version': trip['version'], 'title': '同行修改'}).status_code == 404
     assert c.post('/api/trip-sharing/accept', headers=editor, json={'token': token}).status_code == 200
     members = c.get(path, headers=owner).json()['members']
     assert len(members) == 1 and members[0]['role'] == 'editor'
@@ -121,10 +120,10 @@ def test_edit_invitation_requires_explicit_login_and_can_be_removed(sharing_clie
     assert c.delete(f'{path}/members/{member_id}', headers=editor).status_code == 404
     assert c.delete(f'{path}/members/{member_id}', headers=owner).status_code == 204
     assert c.get(path, headers=owner).json()['members'] == []
-    assert c.get(f'/api/trips/{trip_id}', headers=owner).json()['version'] == editable['version'] + 1
+    assert c.get(f'/api/trips/{trip_id}', headers=owner).json()['version'] == trip['version'] + 1
     assert c.get(f'/api/trips/{trip_id}', headers=editor).status_code == 404
     assert c.patch(f'/api/trips/{trip_id}', headers=editor,
-                   json={'version': editable['version'], 'title': '撤权后的旧请求'}).status_code == 404
+                   json={'version': trip['version'], 'title': '撤权后的旧请求'}).status_code == 404
     # A still-active reusable invitation permits rejoining, as the UI explains.
     assert c.post('/api/trip-sharing/accept', headers=editor, json={'token': token}).status_code == 200
     assert c.delete(f"{path}/links/{link['id']}", headers=owner).status_code == 204
@@ -132,7 +131,7 @@ def test_edit_invitation_requires_explicit_login_and_can_be_removed(sharing_clie
     assert len(c.get(path, headers=owner).json()['members']) == 1
 
 
-def test_accepted_editor_can_edit_but_cannot_manage_sharing(sharing_client):
+def test_accepted_editor_cannot_access_trip_or_manage_sharing(sharing_client):
     c, _ = sharing_client
     owner, editor = account(c, 'editor_owner'), account(c, 'editor_member')
     trip = make_trip(c, owner)
@@ -140,12 +139,12 @@ def test_accepted_editor_can_edit_but_cannot_manage_sharing(sharing_client):
     path = f'/api/trips/{trip_id}/sharing'
     invite = c.post(f'{path}/links', headers=owner, json={'mode': 'edit'}).json()
     assert c.post('/api/trip-sharing/accept', headers=editor, json={'token': invite['token']}).status_code == 200
-    assert [item['id'] for item in c.get('/api/trips', headers=editor).json()['items']] == [trip_id]
+    assert c.get('/api/trips', headers=editor).json()['items'] == []
     day_id = trip['days'][0]['id']
     edited = c.post(f'/api/trips/{trip_id}/days/{day_id}/items', headers=editor,
                     json={'version': trip['version'], 'name': '同行者添加的地点'})
-    assert edited.status_code == 201
-    assert [item['name'] for item in c.get(f'/api/trips/{trip_id}', headers=owner).json()['days'][0]['items']] == ['西湖', '同行者添加的地点']
+    assert edited.status_code == 404
+    assert [item['name'] for item in c.get(f'/api/trips/{trip_id}', headers=owner).json()['days'][0]['items']] == ['西湖']
     assert c.post(f'{path}/links', headers=editor, json={'mode': 'view'}).status_code == 404
     assert c.delete(f"{path}/links/{invite['id']}", headers=editor).status_code == 404
 
@@ -245,7 +244,7 @@ def test_accept_claim_serializes_before_concurrent_revocation(file_sharing_clien
         assert db.get(TripShareLink, link['id']).revoked_at is not None
 
 
-def test_editor_cannot_write_if_removed_before_version_claim(file_sharing_client):
+def test_legacy_editor_cannot_write_even_before_membership_removal(file_sharing_client):
     c, Session, app, engine = file_sharing_client
     owner, editor = account(c, 'edit_race_owner'), account(c, 'edit_race_editor')
     trip = make_trip(c, owner)
@@ -253,31 +252,12 @@ def test_editor_cannot_write_if_removed_before_version_claim(file_sharing_client
     link = c.post(f'{path}/links', headers=owner, json={'mode': 'edit'}).json()
     assert c.post('/api/trip-sharing/accept', headers=editor, json={'token': link['token']}).status_code == 200
     members = c.get(path, headers=owner).json()['members']
-    assert c.get(f"/api/trips/{trip['id']}", headers=editor).status_code == 200
-    pending_claim, resume = Event(), Event()
-
-    def pause_before_claim(conn, cursor, statement, parameters, context, executemany):
-        if statement.lstrip().upper().startswith('UPDATE TRIPS') and 'AND trips.version' in statement:
-            pending_claim.set()
-            if not resume.wait(5):
-                raise TimeoutError('test claim not released')
-
-    event.listen(engine, 'before_cursor_execute', pause_before_claim)
-    def edit():
-        with TestClient(app) as client:
-            day_id = trip['days'][0]['id']
-            return client.post(f"/api/trips/{trip['id']}/days/{day_id}/items", headers=editor,
-                               json={'version': trip['version'], 'name': '越权项目'}).status_code
-    try:
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(edit)
-            assert pending_claim.wait(5)
-            assert c.delete(f"{path}/members/{members[0]['user_id']}", headers=owner).status_code == 204
-            resume.set()
-            assert future.result(timeout=5) == 409
-    finally:
-        resume.set()
-        event.remove(engine, 'before_cursor_execute', pause_before_claim)
+    assert len(members) == 1
+    day_id = trip['days'][0]['id']
+    response = c.post(f"/api/trips/{trip['id']}/days/{day_id}/items", headers=editor,
+                      json={'version': trip['version'], 'name': '越权项目'})
+    assert response.status_code == 404
     result = c.get(f"/api/trips/{trip['id']}", headers=owner).json()
     assert [item['name'] for item in result['days'][0]['items']] == ['西湖']
-    assert c.get(f"/api/trips/{trip['id']}", headers=editor).status_code == 404
+    with Session() as db:
+        assert db.query(TripMember).filter_by(trip_id=trip['id']).count() == 1

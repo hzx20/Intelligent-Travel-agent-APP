@@ -73,26 +73,19 @@ test('景点收集和详情上下文保护',async t=>{
       const api=apiDefault();api.post=async()=>({});const bad=await mount('child',api)
       try{await bad.state.show();bad.state.selected='cloud:1';await bad.state.add();assert.equal(bad.state.pending.payload.version,1);assert.equal(bad.state.success,null);assert.match(bad.state.error,/无法确认/)}finally{bad.unmount()}
     })
-    await t.test('评论与收集待确认状态统一保护离开、刷新和账号变化',async()=>{
+    await t.test('收集待确认状态保护离开、刷新和账号变化',async()=>{
       const m=await mount('parent',{get:async()=>detail(1)})
-      try{const s=m.state;s.commentText='未发评论';window.confirm=()=>false;assert.equal(m.guards.leave(),false);assert.equal(m.guards.auth(),false);let prevented=false;m.listeners.get('beforeunload')({preventDefault(){prevented=true}});assert(prevented)
-        s.commentText='';s.collectDirty=true;assert.equal(m.guards.leave(),false);s.collectDirty=false;assert.equal(m.guards.leave(),true)
-      }finally{m.unmount()}
+      try{const s=m.state;s.collectDirty=true;window.confirm=()=>false;assert.equal(m.guards.leave(),false);assert.equal(m.guards.auth(),false);let prevented=false;m.listeners.get('beforeunload')({preventDefault(){prevented=true}});assert(prevented);s.collectDirty=false;assert.equal(m.guards.leave(),true)}finally{m.unmount()}
       assert.equal(m.listeners.size,0);assert.equal(m.guards.auth,undefined)
     })
-    await t.test('旧评论和收藏响应不修改新景点，新输入不会被清掉',async()=>{
-      const fav=deferred(),comment=deferred(),m=await mount('parent',{get:async path=>detail(Number(path.split('/').at(-1))),put:()=>fav.promise,post:()=>comment.promise})
-      try{const s=m.state;s.commentText='旧评论';const a=s.toggleFav(),b=s.submitComment();await settle();m.route.params.id='2';await settle();s.commentText='新景点草稿'
-        fav.resolve({favorited:true,favorite_count:9});comment.resolve({id:1,content:'旧评论'});await Promise.all([a,b]);assert.equal(s.detail.spot.id,2);assert.equal(s.detail.favorited,false);assert.equal(s.detail.comments.length,0);assert.equal(s.commentText,'新景点草稿')
-      }finally{m.unmount()}
+    await t.test('旧收藏响应不修改新景点',async()=>{
+      const fav=deferred(),m=await mount('parent',{get:async path=>detail(Number(path.split('/')[3])),put:()=>fav.promise})
+      try{const s=m.state;const a=s.toggleFav();await settle();m.route.params.id='2';await settle();fav.resolve({favorited:true,favorite_count:9,favorite_version:1});await a;assert.equal(s.detail.spot.id,2);assert.equal(s.detail.favorited,false)}finally{m.unmount()}
     })
-    await t.test('未知收藏沿用目标，未知评论沿用标识，核对不会自动再发',async()=>{
-      let writes=0;const targets=[],keys=[]
-      const fail=()=>{writes++;const e=Error('结果未知');e.outcomeUnknown=true;throw e}
-      const api={get:async()=>detail(1),put:async(path,body)=>{targets.push(body);fail()},post:async(path,body)=>{keys.push(body.request_id);fail()}},m=await mount('parent',api)
-      try{const s=m.state;await s.toggleFav();await s.toggleFav();assert.equal(writes,2);assert.equal(targets[0],targets[1]);s.commentText='保留评论';await s.submitComment();await s.submitComment();assert.equal(writes,4);assert.equal(keys[0],keys[1]);assert.equal(s.commentUncertain,true)
-        await s.checkInteractions();assert.equal(s.favUncertain,false);assert.equal(s.commentUncertain,true);assert.equal(s.commentText,'保留评论');window.confirm=()=>false;s.resumeComment();assert.equal(s.commentUncertain,true)
-      }finally{m.unmount()}
+    await t.test('未知收藏沿用目标，核对不会自动再发',async()=>{
+      let writes=0;const targets=[]
+      const api={get:async()=>detail(1),put:async(path,body)=>{writes++;targets.push(body);const e=Error('结果未知');e.outcomeUnknown=true;throw e}},m=await mount('parent',api)
+      try{const s=m.state;await s.toggleFav();await s.toggleFav();assert.equal(writes,2);assert.equal(targets[0],targets[1]);assert.equal(s.favUncertain,true);await s.checkInteractions();assert.equal(writes,2);assert.equal(s.favUncertain,false)}finally{m.unmount()}
     })
   }finally{globalThis.window=previousWindow;globalThis.sessionStorage=previousStorage;delete globalThis.__spotTest}
 })

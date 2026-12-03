@@ -17,6 +17,49 @@ function fixture() {
   return { store, storage }
 }
 
+test('访客支出按币种独立汇总，随安排移动并在删除后保留，可完整复制', async () => {
+  const {store} = fixture()
+  let trip = await store.create({title:'本机账本', days:2})
+  const id = trip.id, [first, second] = trip.days.map(day => day.id)
+  trip = await store.addItem(id, first, {version:trip.version, name:'西湖'})
+  const item = trip.days[0].items[0].id
+  const entry = {amount_minor:1250, currency:'CNY', category:'门票', day_id:first, item_id:item, spent_on:'2026-12-03', note:' 门票 '}
+  await assert.rejects(store.addExpense(id, {...entry, item_id:item, day_id:second, version:trip.version}), {status:404})
+  await assert.rejects(store.addExpense(id, {...entry, amount_minor:1.5, version:trip.version}), {status:422})
+  trip = await store.addExpense(id, {...entry, version:trip.version})
+  const expenseId = (await store.listExpenses(id)).items[0].id
+  await assert.rejects(store.addExpense(id, {...entry, version:trip.version-1}), {status:409})
+  trip = await store.addExpense(id, {...entry, day_id:null, item_id:null, amount_minor:200, currency:'USD', version:trip.version})
+  assert.deepEqual((await store.listExpenses(id)).totals, {USD:200, CNY:1250})
+  trip = await store.moveItem(id, item, {version:trip.version, day_id:second, index:0})
+  let row = (await store.listExpenses(id)).items.find(x=>x.id===expenseId)
+  assert.equal(row.day_id, second)
+  assert.equal(row.spent_on, '2026-12-03')
+  const snapshot = (await store.prepareMigration(id)).trip.expenses
+  assert.deepEqual(snapshot.find(x=>x.currency==='CNY'), {amount_minor:1250, currency:'CNY', category:'门票', spent_on:'2026-12-03', note:'门票', item_name:'西湖', day_number:2, location:{day_number:2, item_index:0}})
+  trip = await store.deleteItem(id, item, {version:trip.version})
+  row = (await store.listExpenses(id)).items.find(x=>x.id===expenseId)
+  assert.equal(row.item_id, null)
+  assert.equal(row.item_name, '西湖')
+  trip = await store.updateExpense(id, expenseId, {...row, amount_minor:1500, version:trip.version})
+  assert.equal((await store.listExpenses(id)).totals.CNY, 1500)
+  trip = await store.deleteExpense(id, expenseId, {version:trip.version})
+  assert.deepEqual((await store.listExpenses(id)).totals, {USD:200})
+  assert.equal((await store.get(id)).version, trip.version)
+})
+
+test('旧本机旅行自动兼容空账本，损坏的账本不会覆盖原数据', async () => {
+  const {store, storage} = fixture()
+  const trip = await store.create({title:'旧行程'})
+  assert.deepEqual(await store.listExpenses(trip.id), {items:[], totals:{}})
+  assert.equal('expenses' in (await store.prepareMigration(trip.id)).trip, false)
+  const key = `travel.guest.trip.v1.${trip.id}`, record = JSON.parse(storage.getItem(key))
+  record.trip.expenses = '损坏的数据'
+  storage.setItem(key, JSON.stringify(record))
+  await assert.rejects(store.addExpense(trip.id, {version:trip.version, amount_minor:100, currency:'CNY', category:'其他'}), {status:500})
+  assert.equal(JSON.parse(storage.getItem(key)).trip.expenses, '损坏的数据')
+})
+
 test('删除本机行程校验版本、擦除内容，重复删除或重放保存都不会重建', async () => {
   const { store, storage } = fixture()
   const request = { requestId: '953a63c4-913d-44de-bdad-690ffccc6f81',
