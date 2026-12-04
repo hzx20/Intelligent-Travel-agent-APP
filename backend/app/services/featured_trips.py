@@ -21,7 +21,7 @@ def day(number, theme, *items):
 # Unverified coordinates are approximate and used only on the overview map.
 TRIPS = [
     {'id': 'qinghai-xining-3', 'title': '西宁与青海湖｜3日游', 'destination': '青海省',
-     'aliases': ['青海', '西宁'], 'theme': '山水秘境',
+     'aliases': ['青海', '西宁'], 'theme': '山水秘境', 'recommendation_category': '小众秘境', 'homepage_order': 4,
      'description': '从西宁出发，走过高原湖泊与藏传佛教文化地标。高原旅行请根据身体状况调整节奏。',
      'cover_url': 'https://images.unsplash.com/photo-1470770841072-f978cf4d019e?auto=format&fit=crop&w=1200&q=80',
      'days': [
@@ -30,7 +30,7 @@ TRIPS = [
          day(3, '宗教与城市', place('塔尔寺',101.568,36.487,'09:00'), place('西宁人民公园',101.753,36.636,'15:00')),
      ]},
     {'id': 'qinghai-lakes-4', 'title': '青海湖与柴达木｜4日环游', 'destination': '青海省',
-     'aliases': ['青海', '西宁', '海西'], 'theme': '山水秘境',
+     'aliases': ['青海', '西宁', '海西'], 'theme': '山水秘境', 'recommendation_category': '小众秘境', 'homepage_order': 5,
      'description': '沿青海湖、盐湖与柴达木盆地前行，体验不同颜色的高原风景。',
      'cover_url': 'https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?auto=format&fit=crop&w=1200&q=80',
      'days': [
@@ -54,6 +54,33 @@ TRIPS = [
      'days': [
          day(1, '熊猫与街巷', place('成都大熊猫繁育研究基地',104.148,30.732,'09:00'), place('文殊院',104.072,30.679,'14:00'), place('宽窄巷子',104.055,30.671,'16:30')),
          day(2, '公园与老成都', place('人民公园',104.057,30.662,'09:30'), place('武侯祠',104.048,30.646,'14:00'), place('锦里',104.052,30.646,'16:00')),
+     ]},
+    {'id': 'dujiangyan-2', 'title': '都江堰两日游｜古堰与青城山', 'destination': '都江堰市',
+     'aliases': ['都江堰', '四川', '成都周边'], 'theme': '山水秘境',
+     'recommendation_category': '到县城去', 'homepage_order': 1,
+     'description': '走近岷江边的古代水利工程，漫步灌县古城，再到青城山寻访林间山景。',
+     'cover_url': 'https://images.unsplash.com/photo-1470770841072-f978cf4d019e?auto=format&fit=crop&w=1200&q=80',
+     'days': [
+         day(1, '拜水与古城', place('都江堰景区', None, None, '09:00'), place('灌县古城', None, None, '15:00'), place('南桥', None, None, '18:00')),
+         day(2, '青城山林', place('青城山', None, None, '09:00')),
+     ]},
+    {'id': 'tonglu-2', 'title': '桐庐两日游｜富春江畔与山林', 'destination': '桐庐县',
+     'aliases': ['桐庐', '浙江', '杭州周边'], 'theme': '山水秘境',
+     'recommendation_category': '到县城去', 'homepage_order': 2,
+     'description': '沿富春江看山水，走进溶洞和溪谷，感受桐庐的江城与山林。',
+     'cover_url': 'https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?auto=format&fit=crop&w=1200&q=80',
+     'days': [
+         day(1, '富春江畔', place('严子陵钓台', None, None, '09:00'), place('桐君山', None, None, '15:00')),
+         day(2, '溶洞与溪谷', place('瑶琳仙境', None, None, '09:00'), place('大奇山国家森林公园', None, None, '14:00')),
+     ]},
+    {'id': 'anji-2', 'title': '安吉两日游｜竹乡与山景', 'destination': '安吉县',
+     'aliases': ['安吉', '浙江', '湖州'], 'theme': '山水秘境',
+     'recommendation_category': '到县城去', 'homepage_order': 3,
+     'description': '从竹园和自然博物馆走到乡村与高山，慢慢体验安吉的山水。',
+     'cover_url': 'https://images.unsplash.com/photo-1547981609-4b6bfe67ca0b?auto=format&fit=crop&w=1200&q=80',
+     'days': [
+         day(1, '竹乡与自然', place('安吉竹博园', None, None, '09:00'), place('浙江自然博物院安吉馆', None, None, '14:00')),
+         day(2, '乡村与山景', place('余村', None, None, '09:00'), place('江南天池', None, None, '14:00')),
      ]},
 ]
 
