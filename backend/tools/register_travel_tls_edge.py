@@ -20,6 +20,9 @@ else:
 EDGE_CONFIGS = {
     'maintenance': 'e2ba23f487a2ede868983373fc3af0d60652c7b6ab4b1da4bc2d945240288e1e',
     'normal': edge.DEDICATED_NORMAL,
+}
+REGISTER_CONFIGS = {
+    **EDGE_CONFIGS,
     'normal-rate-limited': edge.DEDICATED_RATE_LIMITED,
 }
 RENEWAL = 'travel-ip-renew.service'
@@ -41,8 +44,8 @@ def checked_target(raw, previous_sha256, mode, container_id):
     previous = edge.parse_target(raw)
     edge.require(previous['network'] == 'travel-edge' and previous['ip'] == '172.31.240.2',
                  'The reviewed dedicated edge network is required')
-    edge.require(previous['config_sha256'] in EDGE_CONFIGS.values(), 'Expected a dedicated edge configuration')
-    proposed = {**previous, 'id': container_id, 'config_sha256': EDGE_CONFIGS[mode]}
+    edge.require(previous['config_sha256'] in REGISTER_CONFIGS.values(), 'Expected a dedicated edge configuration')
+    proposed = {**previous, 'id': container_id, 'config_sha256': REGISTER_CONFIGS[mode]}
     return edge.parse_target(json.dumps(proposed))
 
 
@@ -97,7 +100,7 @@ def register(mode, container_id, previous_sha256):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--mode', choices=EDGE_CONFIGS, required=True)
+    parser.add_argument('--mode', choices=REGISTER_CONFIGS, required=True)
     parser.add_argument('--container-id', required=True)
     parser.add_argument('--previous-target-sha256', required=True)
     parser.add_argument('--apply', action='store_true')
@@ -106,7 +109,7 @@ def main():
         if not re.fullmatch('[a-f0-9]{64}', value):
             parser.error('Use full lowercase SHA-256 identifiers')
     if not args.apply:
-        print(json.dumps({'state': 'review_only', 'mode': args.mode, 'configuration_sha256': EDGE_CONFIGS[args.mode]}))
+        print(json.dumps({'state': 'review_only', 'mode': args.mode, 'configuration_sha256': REGISTER_CONFIGS[args.mode]}))
         return 0
     try:
         edge.require(sys.platform == 'linux' and os.geteuid() == 0, 'Expected root on the approved Linux host')

@@ -22,8 +22,7 @@ else:
 
 
 LABEL = 'travel.edge.activation'
-# The cutover procedure covers these two frozen configurations only.
-MODES = {name: registration.EDGE_CONFIGS[name] for name in ('maintenance', 'normal')}
+MODES = registration.EDGE_CONFIGS
 CAPABILITIES = ('NET_BIND_SERVICE', 'SETUID', 'SETGID', 'CHOWN', 'KILL')
 FAVICON_FRONTEND = {
     'frontend/index.html': '1f5a97b6125f11467d10d3edef55484c134eaee0f89b91708a158a5dbc7fe5e0',

@@ -12,7 +12,7 @@ from tools import switch_travel_https_mode as switch
 
 def pinned(mode='maintenance'):
     return {'id': '1' * 64, 'image': 'sha256:' + '2' * 64, 'network': 'travel-edge', 'ip': '172.31.240.2',
-            'config_sha256': register.EDGE_CONFIGS[mode]}
+            'config_sha256': register.REGISTER_CONFIGS[mode]}
 
 
 def test_added_registration_mode_does_not_expand_frozen_cutover_modes():
@@ -29,7 +29,7 @@ def test_replaces_only_id_and_configuration(old, target):
     raw = json.dumps(previous).encode('ascii')
     digest = hashlib.sha256(raw).hexdigest()
     assert register.checked_target(raw, digest, target, '4' * 64) == {
-        **previous, 'id': '4' * 64, 'config_sha256': register.EDGE_CONFIGS[target],
+        **previous, 'id': '4' * 64, 'config_sha256': register.REGISTER_CONFIGS[target],
     }
     with pytest.raises(ValueError, match='since review'):
         register.checked_target(raw, '5' * 64, target, '4' * 64)
