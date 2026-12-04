@@ -1,242 +1,99 @@
-# 智能旅行规划 Agent
+# 智能旅行助手
 
-2026 年 11 月 26 日版本已上线，支持中文维基导游链接导入、游客行程复制到账号、足迹照片上传结果核对和共享查询缓存。
+用 Vue 3 和 FastAPI 做的旅行行程规划工具。首页可以手动创建行程、复制精选路线，或从攻略预览中选择安排导入。游客行程存于当前浏览器。登录后新建的行程保存到账户，可在刷新或换设备登录后读取。
 
-一个能"说话就能出路线"的旅游规划网站：输入一句"成都 3 天，带 5 岁孩子，轻松一点"，
-AI 追问→生成行程→尝试通过本地 POI 和高德核实地点→附天气预报，
-最后展示一张按顺序连线的路线示意图。生成在后台任务中执行，前端轮询进度。
+## 当前入口
 
-采集脚本首批覆盖 **成都 / 杭州 / 西安 / 北京 / 三亚** 五座城市，景点数据来自高德开放平台 POI；新安装时数据库为空。
+| 路由 | 功能 |
+|---|---|
+| `/` | 推荐轮播、目的地搜索、我的行程、攻略导入 |
+| `/me` | 注册、登录、修改昵称和退出 |
+| `/trips/…` | 新建、精选详情、已有行程编辑，按日期查看安排和路线 |
+| `/spots`、`/spots/:id` | 地点搜索、景点详情和收藏 |
+| `/guides/:id`、`/admin` | 攻略详情和管理员后台 |
 
-> 站点开放注册。[打开旅行站](https://134.175.137.18/travel/)
+导入支持粘贴攻略正文或预览受支持的链接，保存前可核对内容。首页和导入目标选择器首批加载 12 条账号行程摘要，较早的行程可继续加载。部分精选路线含待核实地点，驾车导航要求已核实的起讫坐标。旧前端地址会返回首页，兼容的后端 AI 规划接口继续提供澄清、生成、任务轮询和历史记录。
 
----
+## 本地启动
 
-## 一、怎么启动（最省事的方式）
-
-已有原作者 WorkBuddy 环境时可双击 `启动网站.bat`。其他环境请按下面的步骤启动。
-
-> 用的时候两个黑窗口要**一直开着**，关掉就等于关网站。
-
-### 手动启动（想自己控制时用）
+在仓库根目录用 PowerShell 建立后端环境。
 
 ```powershell
-# 在项目根目录（需要 Python 和 Node.js）
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -r backend\requirements.txt
-cd backend
-..\.venv\Scripts\python -m uvicorn app.main:app --port 8000
+python -m venv backend\.venv
+.\backend\.venv\Scripts\python -m pip install -r backend\requirements.txt
+Set-Location backend
+.\.venv\Scripts\python -m uvicorn app.main:app --port 8000
+```
 
-# 另开终端，在 frontend 目录
+在另一个终端进入 `frontend` 后启动 Vite。
+
+```powershell
 npm ci
 npm run dev
 ```
 
-后端启动后可访问：
-- 接口文档（可在线调试）：http://localhost:8000/docs
-- 健康检查：http://localhost:8000/api/health
+打开 [本地首页](http://localhost:5173/)。后端提供 [OpenAPI 文档](http://localhost:8000/docs) 和 [健康检查](http://localhost:8000/api/health)。Vite 会把 `/api` 请求转发到本地 8000 端口。
 
-### 第一次使用要做的一件事
+默认业务库为 `backend/data/app.db`。首次启动会建表，推荐路线随代码提供。需要采集景点目录时，配置高德 Web 服务密钥，再在 `backend` 运行 `python scripts/fetch_pois.py --all`。开发时可以在项目根目录的 `.env` 按需设置以下变量。
 
-**管理员账号需要手动提权**：先在前台注册一个账号，然后在 `backend` 目录执行：
+| 变量 | 用途 |
+|---|---|
+| `ZHIPU_API_KEY`、`GLM_MODEL` | 智谱模型和相关 AI 能力 |
+| `AMAP_API_KEY` | 地点采集、路线与其他高德 Web 服务 |
+| `AMAP_JS_KEY`、`AMAP_JS_SECURITY_CODE` | 浏览器动态地图 |
+| `QWEATHER_API_KEY`、`QWEATHER_API_HOST` | 选配的和风天气 |
+| `JWT_SECRET` | 登录令牌签名，生产环境配置独立密钥 |
 
-```bash
-..\.venv\Scripts\python tools/make_admin.py 你的用户名
-```
+切换本地测试或生产数据目录可用进程变量 `TRAVEL_DATA_DIR`。选择外部配置时用 `TRAVEL_ENV_FILE` 指向已存在的绝对文件路径。管理员可在本地注册后，从 `backend` 运行 `python tools/make_admin.py 用户名` 并重新登录。
 
-提示"已提升为管理员"后，**重新登录**该账号，导航栏就会出现「管理后台」。
-（加 `--revoke` 可以收回管理员权限。）
+## 代码入口
 
----
+| 路径 | 职责 |
+|---|---|
+| `frontend/src/views/PlannerView.vue` | 首页和行程编辑流程 |
+| `frontend/src/store/` | 登录态、游客行程和页面读写状态 |
+| `backend/app/routers/trips.py`、`backend/app/db/` | 账号旅行 API、SQLAlchemy 模型和 SQLite 迁移 |
+| `backend/app/routers/planner.py`、`backend/app/services/graph.py` | 兼容 AI 规划任务、LangGraph 编排和引用组装 |
+| `frontend/e2e/`、`backend/tests/` | 浏览器验收和后端回归 |
+| `deploy/` | Nginx、systemd、发布和回退工具说明 |
 
-## 二、能做什么
+## 测试
 
-### 我的旅行（新行程编辑器）
-
-- 登录后可创建多日旅行，编辑每天的地点与活动、调整顺序、跨天移动，并从景点库收集待安排地点。
-- 已保存的 AI 规划历史可显式转为可编辑旅行，原始历史保留。
-- 在行程详情按需查询相邻地点的步行或驾车路线。高德返回的路线和耗时为参考；无坐标或查询失败会明确提示，地图虚线是顺序示意。
-- 行程内 AI 助手先展示新增、修改、移动或删除建议，确认后才写入；建议基于生成时的版本，过期后须重新生成。AI 新增地点需要用户核实，可在编辑安排时搜索景点库关联。
-- AI 建议依赖已配置的模型服务；当前生成请求尚不支持断线恢复。路线查询依赖高德 Web 服务 key 和对应权限。
-
-### 游客（不登录）
-- **首页一句话发起路线规划**（填目的地/天数/偏好 → 自动跳到规划页开跑）
-- 浏览首页的热门目的地（点城市直接填回规划入口）与猜你喜欢（8 条精选）
-- 景点列表（关键词/城市/门票筛选）、景点详情
-- 看所有人发布的旅游攻略
-- 用 AI 规划助手出路线（只是不会保存到历史）
-
-### 登录用户（额外）
-- 收藏/取消收藏景点、发表评论（1-5 星评分）
-- 写攻略、存草稿、编辑、删除（草稿只有自己看得到）
-- AI 规划自动存为历史方案，随时切换对比
-- 个人中心：改昵称、看我的收藏、看我发布的攻略
-
-### 管理员（额外）
-- 六组模块：用户管理（停用/启用、授收管理员）、景点管理（修正采集数据）、
-  收藏记录、评论审核（软删）、攻略管理、AI 规划记录
-- 模拟酒店渠道库存同步：管理员通过 API 推送按日房态、查询库存和同步记录，支持幂等重试。数据由调用方提供，不连接真实渠道，也不支持预订。操作示例见 [酒店渠道库存同步演示](./docs/hotel-channel-demo.md)。
-
----
-
-## 三、技术栈
-
-| 层 | 选型 | 说明 |
-|---|---|---|
-| 后端 | FastAPI + SQLAlchemy 2.0 | 换 MySQL 只改连接串，模型零改动 |
-| AI 编排 | LangChain + **LangGraph** | 五节点状态图：澄清 → **资料检索** → 生成 → 地图核实 → 天气 |
-| 检索增强（RAG） | 智谱 `embedding-3` + SQLite BLOB + numpy | 1708 个知识片段，城市硬过滤 + 向量/关键词混合排序，不引入独立向量库 |
-| 大模型 | 智谱 GLM-4-Flash | OpenAI 兼容端点，改 `base_url` 即可换 DeepSeek |
-| 数据库 | SQLite（`backend/data/app.db`，已 gitignore） | 单机够用，预留 MySQL |
-| 前端 | Vue 3 + vue-router + Vite | 全站 640px 移动端自适应 |
-| 地图/天气 | 高德开放平台 | POI 采集、地点核实、天气、静态地图 |
-
-> **关于 Neo4j**：已列入远景待办，不排版本。触发条件是将来要上"智能推荐引擎"或
-> 三层以上关系推理——届时只替换 LangGraph 的检索节点，架构不动。
-
----
-
-## 四、目录结构
-
-```
-智能旅行规划agent/
-├─ 启动网站.bat             双击启动（后端 8000 + 前端 5173）
-├─ PROJECT_PLAN.md          项目宪法：需求、方案、版本计划（唯一真相源）
-├─ README.md                本文件
-├─ backend/
-│  ├─ app/
-│  │  ├─ main.py            应用入口、路由挂载
-│  │  ├─ db/                数据库连接 + 8 张表模型 + 老库补列迁移
-│  │  ├─ routers/           auth / spots / guides / map / me / admin / planner
-│  │  ├─ services/          clarify / itinerary / graph(LangGraph) / knowledge(RAG) / map_verify / weather
-│  │  └─ security.py        PBKDF2 密码哈希 + JWT
-│  ├─ scripts/              fetch_pois.py 采集 / ingest_*.py 灌知识库 / eval_retrieval.py 检索评测
-│  ├─ tools/                make_admin.py 提权、smoke_v08.py / walkthrough_v10.py 冒烟走查
-│  └─ tests/                pytest（含 v1.0 边界用例）
-├─ frontend/src/
-│  ├─ views/                Home / Spots / SpotDetail / Plan / Guides×3 / Me / Admin
-│  ├─ api/index.js          接口封装 + SSE 流式解析
-│  ├─ store/auth.js         登录态
-│  └─ utils/pagination.js   折叠式页码算法（纯函数，可单测）
-├─ docs/
-│  ├─ SESSION_LOG.md        跨会话记忆锚点（add-only，新对话先读它）
-│  ├─ PROJECT_BRIEF.md      产品定位定稿
-│  └─ prototype/            十页效果图原型
-└─ server/ test/            Node 旧版对照实现（保留参考，不参与运行）
-```
-
----
-
-## 五、测试与走查
+后端离线回归与 GitHub Actions 使用相同筛选条件，在 `backend` 运行。
 
 ```powershell
-# 离线回归（在 backend 目录，不调用模型；用项目自己的 Python 环境）
-python -m pytest tests -q --ignore=tests/test_m1.py --ignore=tests/test_m2.py -k "not test_plan_stream_saves_history_when_logged_in and not test_graph"
-
-# 全链路走查（连真实数据库，不起服务、不走代理，自动清理）
-python tools/walkthrough_v10.py
-# 加 --with-ai 会额外真实调一次智谱出 3 天行程（约 40 秒）
+python -m pytest tests -q --ignore=tests/test_m1.py --ignore=tests/test_m2.py -k "not test_plan_stream_saves_history_when_logged_in and not test_graph_compiled_and_flows"
+python -X utf8 scripts/eval_plan_output.py
 ```
 
-- `tests/` 覆盖：数据底座、收藏评论、个人中心/后台权限、LangGraph 编排、攻略、静态地图、v1.0 边界
-- `tools/walkthrough_v10.py`：游客浏览→注册→收藏→评论→写攻略→静态地图→后台六模块→清理，一条龙 51 项
-- 前端构建：`frontend` 目录执行 `npm run build:travel`（部署在 `/travel/` 子路径时必须用这个；默认 `npm run build` 会把 base 改成 `/`，发布校验会失败）
+精确筛选会保留离线的图结构测试。pytest 使用临时数据库，默认 AI 回放使用合成模型回复。完整的后端测试集包含少量需要真实模型的用例。检索和生成各自的评测方法见 [RAG 与行程生成评测](./docs/RAG.md)。
 
-> 全量 `pytest tests -q` 包含真实模型调用，会消耗 API 额度并依赖网络；离线回归不验证真实模型输出。
+在 `frontend` 运行前端单测、当前首页与账号页的浏览器回归，以及发布构建。
 
-### RAG 检索指标（2026-11-27 实测）
-
-| 项目 | 数值 |
-|---|---|
-| 语料规模 | 1708 个片段（维基导游 1208 + 景点 500），覆盖 20 个目的地 |
-| 向量 | 智谱 `embedding-3`，1024 维 float32（4KB/条，存 SQLite BLOB） |
-| 切块 | 400 字/块，重叠 80 字，按行/句边界切分 |
-| 开发集 Recall@3 | **0.95**（20 条，写同义词表时对着它调过参数，只能防回归） |
-| 留出集 Recall@3 | **0.82**（60 条，写完没再按它调参） |
-| 平均检索耗时 | 约 240-270 ms（含 embedding API；网络抖动时单次会到 1 秒以上） |
-| 生产参数 | `min_score=0.35`，`Top-K=5`，0.8 向量 + 0.2 关键词 + 意图修正 |
-
-两套评测集要分开看：开发集分数偏乐观，留出集才说明"换一批问法还能不能召回"。留出集 11 条未命中的原因分类如下，**没有一条是排序算法写错**：
-
-| 原因 | 条数 | 例子 |
-|---|---|---|
-| 语料里就没有这个内容 | 9 | 「厦门哪里吃海鲜」——厦门条目没有餐饮章节；「深圳哪里看海」——观光章节没列大梅沙 |
-| 标注过严（返回了合理结果，只是不是我列的景点） | 1 | 「三亚哪个海滩好」返回椰梦长廊、小东海 |
-| 切块把关键词分到了别的片段 | 1 | 「成都火锅」——火锅内容在「用餐」章节的另一块里 |
-
-结论是瓶颈在语料覆盖，不在检索算法。下一步该补的是景点描述和真实攻略（`guides` 表现在还是 0 条），不是调权重或加 rerank。
-
-阈值 0.30 / 0.35 / 0.40 × K 3 / 5 / 8 九组组合的 Recall@3 全部为 0.95（开发集），说明当前语料下结果对参数不敏感。排序分 = 0.8 向量 + 0.2 关键词覆盖率 + 意图修正（未问交通时交通章节 -0.05；室内意图 ±0.04）：关键词分负责捞专有名词（洪崖洞、漓江），意图修正负责纠正「少走路却返回公交时刻表」这类向量盲区。
-
-复现命令（在 `backend/` 下）：
-
-```bash
-python scripts/ingest_spots.py     # 景点灌库（约 30 秒）
-python scripts/ingest_guides.py    # 维基导游灌库（约 2 分钟，需外网）
-python scripts/export_knowledge.py --output ../knowledge.jsonl   # 导出给无法访问维基的服务器
-python scripts/eval_retrieval.py             # 开发集 Recall@3 + 耗时
-python scripts/eval_retrieval.py --set holdout   # 留出集 60 条
-python scripts/eval_retrieval.py --sweep     # 阈值 × K 九组对比
+```powershell
+npm ci
+node --test test/*.test.js
+npx playwright install chromium
+$env:TRAVEL_E2E_CHANNEL = "chromium"
+npm run test:e2e:two-page
+npm run build:travel
 ```
 
-攻略正文来自中文维基导游，CC BY-SA 4.0；每个片段都存了固定版本链接（`oldid`），前端展示出处时一并标注授权。
+本地 E2E 会启动独立的后端进程并使用临时 SQLite。需要指定解释器时给 `TRAVEL_E2E_PYTHON` 设置可执行文件路径。GitHub Actions 在 PR 和 main 推送时执行离线 pytest、前端单测、`/travel/` 构建和双页 Playwright。Playwright 的结果产物按提交及运行尝试编号保存。
 
-**行程密度**：模型经常一天只排一两个点，剩下用「午餐 / 自由活动」占位。处理分两层——提示词要求每天至少 3 个具名地点、同一个远郊景点只排一天；生成后仍不足就从同城景点库补到 3 个/天（每天最多补 2 个），标「补充推荐」，补位优先市区（县级市排最后，避免把都江堰塞进市区那天）。补点在**生成后**和**核实后**各做一次：核实会合并重复地点，只补一次的话日志说补过、行程还是稀。排时刻用空档算法（`_free_slot`）：模型常把一天排成「09:00 一个点、18:00 一个点」，中间空六小时，接在最后会算出 20:30 直接放弃；空档算法找到 13:00 补进去。补点按时刻插入不是追加，整天排满就不补。中间试过「密度不足就重生成一次」，上线第一天就因挤掉错误修复机会导致整单失败，已去掉；顺带把费用类别改成归一化（「景点门票」→门票、「购物」→其他），不再因为一个词的差异整份作废。
+### 行程首页性能基准
 
-**注入提示的分寸**：注入块只补充信息，不能覆盖系统提示的行为约定。之前注入「不要编造具体价格」，和系统提示的「按中低标准估算」打架，模型一个价都不给，预算总计直接变成 ¥0。现在改成「不照抄资料价格，但也不要把 `cost_estimate` 留空」。
+在安装后端依赖的 Python 环境中，从仓库根目录运行 `python backend/scripts/benchmark_trip_list.py --requests 80`。脚本创建临时 SQLite 合成数据，使用同一个账号和 4 并发比较旧列表与新首页，输出完整响应字节数、P50、P95、错误数与 `EXPLAIN QUERY PLAN`。
 
-> 2026-11-26 已上线（应用包 `486ac4f7…`，前端 `10024412…`）。生产机访问不了维基导游，语料更新走「本机灌库 → export → 上传 → import」；上线、备份与回退步骤见 `docs/交接归档-RAG检索层上线.md`，线上体检见 `docs/verification/rag-production-2026-11-26.json`。
+| 本地 Windows 合成样本 | 返回行程 | 响应字节 | P50 | P95 | 错误 |
+|---|---:|---:|---:|---:|---:|
+| 旧全量列表 | 100 条详情 | 3,180,470 B | 505.52 ms | 635.55 ms | 0/80 |
+| 新首页首屏 | 12 条摘要 | 3,334 B | 6.73 ms | 7.44 ms | 0/80 |
 
----
+账号有 100 条合成行程，每条含 6 天、每天 5 个安排，另有 2 个待安排地点。新首页和下一页都使用 `ix_trips_user_updated_id`，无需 SQLite 临时排序。前后响应范围见上表，延迟来自同进程 ASGI 测量，无网络或代理耗时。
 
-## 六、环境变量
+## 发布与回退
 
-项目根目录的 `.env`（**已被 gitignore，不会进存档**）：
+生产从 `/travel/` 提供静态页面，Nginx 代理 `/travel/api/`，后端由 systemd 管理。发布构建用 `npm run build:travel`，再用 `backend/tools/frontend_release.py` 准备并校验产物。后端版本和运行环境按已核对的候选路径切换，外置配置和业务数据目录持续使用。
 
-```
-ZHIPU_API_KEY=你的智谱 key
-AMAP_API_KEY=你的高德 Web 服务 key
-AMAP_JS_KEY=你的高德 JS API key
-AMAP_JS_SECURITY_CODE=你的高德 JS 安全密钥
-JWT_SECRET=独立的随机长密钥
-```
-
-缺少智谱密钥时仍可启动并浏览，AI 规划不可用。高德密钥用于地图及地点数据；新建数据库为空，需配置 Web 服务 key 后在 `backend` 目录运行 `python scripts/fetch_pois.py --all` 采集数据。未配置 `JWT_SECRET` 时会在 `backend/data/.jwt_secret` 生成本机密钥；生产环境应显式配置并妥善保管，修改密钥会使已有登录失效。
-
-规划任务保存在 SQLite，服务重启后可在执行租约过期后恢复一次。已完成任务可找回 30 分钟，登录用户的已保存方案继续保留在历史。恢复可能再次调用模型。游客凭当前标签页保留的不公开任务编号找回。
-
-规划提交有独立的尝试标识。刷新后可在当前标签页继续同一次提交，找回原任务。规划历史保存使用版本校验，删除后提供 8 秒撤销窗口。
-
-首页按来源独立加载旅行。历史方案转换或游客旅行复制遇到网络中断时，可以核对结果或继续同一次操作。转换和复制均保留原件。
-
----
-
-## 七、常见问题
-
-**Q：管理员进不去后台？**
-A：注册后必须跑一次 `tools/make_admin.py 用户名` 提权，然后**重新登录**。
-
-**Q：地图不能拖动缩放？**
-A：动态地图需要配置高德「Web端(JS API)」key 和安全密钥；它们与 Web 服务 key 不同，需另行申请。
-
-**Q：数据库在哪、怎么重置？**
-A：`backend/data/app.db`。删掉这个文件，下次启动会自动重建空库（景点数据需重新跑
-`scripts/fetch_pois.py` 采集）。
-
-**Q：换城市/加城市？**
-A：改 `scripts/fetch_pois.py` 里的城市列表重跑采集即可；前端城市下拉在
-`views/SpotsView.vue` 和 `views/GuidesView.vue` 的 `CITIES` 常量里。
-
-最新进展（2026-11-16）：攻略图片导入已补换图/重识别保护、文件解码与版本校验、未知导入只读核对。前端179项、后端既定离线221项、相关页面52项和构建通过。整体继续active，未部署；最新恢复入口`docs/交接归档-攻略图片导入恢复.md`，真实OCR仍未验收。
-
-2026-11-16 最新：备份增加外键校验、仅验证命令和验证超时清理；已完成独立后端启动恢复副本演练，11项专项通过，未操作生产。整体active，恢复入口`docs/交接归档-备份关联校验与恢复演练.md`。
-
-2026-11-16 最新：可选共享游客请求额度已补齐5个公开入口，真实双进程/重启与可信代理专项通过；后端完整既定离线232项通过。开关默认关闭，未部署/扩容，整体active；最新恢复入口`docs/交接归档-共享游客额度.md`。
-
-2026-11-16 最新：可选路线/周边酒店共享缓存与同查询跨进程协调已完成，后端既定离线240项通过。生产开关默认关闭，尚未扩容/部署；整体active，恢复入口`docs/交接归档-路线与酒店共享缓存.md`。
-
-2026-11-16 最新：可选供应商调用预算已接入高德全部现有网络出口及chat/OCR，跨进程间隔/容量、异常/取消/续租保护有证据，后端既定离线248项通过。生产未启用/扩容，整体active；恢复入口`docs/交接归档-供应商共享调用预算.md`。
-
-2026-11-16 最新：只读发布预检检查数据库结构/关联、前端子路径与懒加载资源、运行开关；8项专项和构建通过，已保存明确标注非生产的JSON报告。整体active、未上线；恢复入口`docs/交接归档-发布前只读预检.md`。
-
-2026-11-16 最新：三开关组合与真实Windows nginx/生产静态包运行验收完成，7项含桌面/手机2视口烟测通过。已修缺失资源误回首页和map桶大小配置，未部署生产；整体active，恢复入口`docs/交接归档-三开关与生产包运行验收.md`。
+按 [部署说明](./deploy/README.md#发布与回退入口) 核对有效 systemd 配置、健康状态和产物编号。回退前保留当前业务数据，静态端用本次发布编号回退入口与清单，后端按原机回执恢复此前的代码和服务配置。HTTPS 接入和演练记录见 [切换手册](./deploy/RELEASE_RUNBOOK.md) 及 [历史上线验收](./docs/verification/travel-recovery-cutover-2026-11-26.md)。

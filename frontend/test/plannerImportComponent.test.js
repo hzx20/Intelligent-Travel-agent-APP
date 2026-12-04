@@ -25,7 +25,7 @@ async function mountPlanner() {
     .replace(/import \{ guestTrips, isGuestTripId \} from [^\n]+/,"const guestTrips=globalThis.__plannerImportTest.guestTrips, isGuestTripId=()=>false")
     .replace(/import \{ saveTripSnapshot \} from [^\n]+/,"const saveTripSnapshot=()=>{}")
     .replace(/import TripMap from [^\n]+/,"const TripMap={}")
-    .replace(/import (PlannerTripList|FeaturedWeather|DrivingItineraryMap|DrivingLeg|TripDatePicker|PlannerPlaceLookup|TripExpenses) from [^\n]+/g, "const $1={}")
+    .replace(/import (PlannerTripList|FeaturedCarousel|FeaturedWeather|DrivingItineraryMap|DrivingLeg|TripDatePicker|PlannerPlaceLookup|TripExpenses) from [^\n]+/g, "const $1={}")
     .replace(/import \{ tripDateSummary \} from [^\n]+/, "const tripDateSummary=trip=>trip.start_date || '出发时间待定'")
     .replace(/import \{ allowTripDeparture, guardTripUnload \} from [^\n]+/, `import { allowTripDeparture, guardTripUnload } from ${JSON.stringify(new URL('../src/utils/tripDraftGuard.js',import.meta.url).href)}`)
     .replace(/import \{ registerAuthChangeGuard \} from [^\n]+/, `import { registerAuthChangeGuard } from ${JSON.stringify(new URL('../src/store/authChangeGuard.js',import.meta.url).href)}`)
@@ -82,11 +82,34 @@ test('导入预览中乱序或重复天数仍保存到对应日期', async () =>
 test('登录后首页同时保留账号行程与本机行程', async () => {
   const m=await mountPlanner(), {state,context}=m
   try {
-    context.api.get=async path=>path==='/api/trips' ? {items:[{id:4,title:'账号旅行',updated_at:'2026-11-01',days:[]}]} : {items:[]}
+    context.api.get=async path=>path==='/api/trips/summaries' ? {items:[{id:4,title:'账号旅行',updated_at:'2026-11-01',day_count:1}],next_cursor:null} : {items:[]}
     context.guestTrips.list=async()=>({items:[{id:'guest-abc',title:'本机旅行',updated_at:'2026-12-01',days:[]}]})
     context.user.value={id:1}
     await tick(); await tick()
     assert.deepEqual(state.list.map(row=>row.title),['本机旅行','账号旅行'])
+  } finally {m.unmount();delete globalThis.__plannerImportTest;delete globalThis.sessionStorage}
+})
+
+test('切换账号会丢弃旧账号正在加载的下一页', async () => {
+  const m=await mountPlanner(), {state,context}=m
+  try {
+    let completePage
+    context.api.get=async path=>{
+      if(path==='/api/trips/summaries?cursor=owner-one') return new Promise(resolve=>{completePage=resolve})
+      if(path!=='/api/trips/summaries') return {items:[]}
+      if(context.user.value.id===1) return {items:[{id:4,title:'前一账号'}],next_cursor:'owner-one'}
+      return {items:[{id:7,title:'当前账号'}],next_cursor:null}
+    }
+    context.user.value={id:1}
+    await tick()
+    const page=state.loadMoreTrips()
+    assert.equal(state.loadingTripPage,true)
+    context.user.value={id:2}
+    await tick()
+    completePage({items:[{id:5,title:'前一账号的较早行程'}],next_cursor:null})
+    await page
+    assert.deepEqual(state.list.map(row=>row.title),['当前账号'])
+    assert.equal(state.loadingTripPage,false)
   } finally {m.unmount();delete globalThis.__plannerImportTest;delete globalThis.sessionStorage}
 })
 

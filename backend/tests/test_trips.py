@@ -3,6 +3,9 @@ import json
 from uuid import uuid4
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import text
+
+from app.db import database
 from app.db.models import AiPlan
 from app.db.footprint_models import FootprintPhoto, TripFootprint
 from app.db.reservation_models import TripReservation
@@ -14,6 +17,61 @@ def account(c, name):
     assert c.post('/api/auth/register', json={'username': name, 'password': 'password1'}).status_code == 201
     token = c.post('/api/auth/login', json={'username': name, 'password': 'password1'}).json()['token']
     return {'Authorization': f'Bearer {token}'}
+
+
+def test_trip_summary_pages_keep_counts_boundary_and_ownership(client):
+    c, Session = client
+    owner, other = account(c, 'summary_owner'), account(c, 'summary_other')
+    assert c.get('/api/trips/summaries').status_code == 401
+    trips = [c.post('/api/trips', headers=owner, json={'title': title, 'days': 2, 'start_date': '2026-12-20'}).json()
+             for title in ('第一段行程', '第二段行程', '第三段行程')]
+    trip = trips[2]
+    path = f"/api/trips/{trip['id']}"
+    with_item = c.post(f"{path}/days/{trip['days'][0]['id']}/items", headers=owner,
+                       json={'version': trip['version'], 'name': '测量地点', 'note': '详细备注'}).json()
+    current = c.post(f'{path}/places', headers=owner,
+                     json={'version': with_item['version'], 'name': '待安排地点'}).json()
+    private_trip = c.post('/api/trips', headers=other, json={'title': '其他账号', 'days': 1}).json()
+    deleted = c.post('/api/trips', headers=owner, json={'title': '删除行程', 'days': 1}).json()
+    assert c.post(f"/api/trips/{deleted['id']}/delete", headers=owner, json={'version': deleted['version']}).status_code == 204
+    with Session.begin() as db:
+        # Existing databases may have SQL timestamps without a fractional part.
+        db.execute(text("UPDATE trips SET updated_at = '2026-12-04 09:00:00', date_mode = NULL"))
+
+    summaries = '/api/trips/summaries'
+    first = c.get(summaries, headers=owner, params={'limit': 1})
+    assert first.status_code == 200, first.text
+    assert first.headers['cache-control'] == 'no-store'
+    page = first.json()
+    assert [item['id'] for item in page['items']] == [trip['id']]
+    item = page['items'][0]
+    assert (item['day_count'], item['place_count'], item['version']) == (2, 2, current['version'])
+    assert item['date_mode'] == 'specific' and item['can_delete'] is True
+    assert {'days', 'places', 'walking_preferences'}.isdisjoint(item)
+    assert c.post(f'{path}/delete', headers=owner, json={'version': item['version']}).status_code == 204
+    second = c.get(summaries, headers=owner, params={'limit': 2, 'cursor': page['next_cursor']}).json()
+    assert [item['id'] for item in second['items']] == [trips[1]['id'], trips[0]['id']]
+    assert second['next_cursor'] is None
+    assert [item['id'] for item in c.get(summaries, headers=other).json()['items']] == [private_trip['id']]
+    assert c.get(summaries, headers=owner, params={'limit': 51}).status_code == 422
+    assert c.get(summaries, headers=owner, params={'cursor': '2026-12-04|99999999999999999999999'}).status_code == 422
+    legacy = c.get('/api/trips', headers=owner).json()
+    assert [item['id'] for item in legacy['items']] == [trips[1]['id'], trips[0]['id']]
+    assert isinstance(legacy['items'][0]['days'], list)
+
+
+def test_init_db_adds_trip_summary_index_to_existing_database(client, monkeypatch, tmp_path):
+    _, Session = client
+    engine = Session.kw['bind']
+    monkeypatch.setattr(database, 'engine', engine)
+    monkeypatch.setattr(database, 'DATA_DIR', tmp_path)
+    with engine.begin() as conn:
+        conn.execute(text('DROP INDEX ix_trips_user_updated_id'))
+    database.init_db()
+    database.init_db()
+    with engine.connect() as conn:
+        columns = [row.name for row in conn.execute(text('PRAGMA index_info(ix_trips_user_updated_id)'))]
+    assert columns == ['user_id', 'updated_at', 'id']
 
 
 def test_owner_deletes_trip_and_old_links_and_requests_cannot_revive_it(client):

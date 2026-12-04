@@ -142,6 +142,56 @@ test('智能导入正文可预览、新建及追加到游客行程', async ({ pa
   await expect(page.getByText(/3 天 2 晚/).first()).toBeVisible()
 })
 
+test('首页分页保留已有行程，导入可选择较早的账号行程', async ({ page, request }) => {
+  const username = 'pages_' + randomUUID().replaceAll('-', '').slice(0, 16)
+  const credentials = { username, password: PASSWORD }
+  expect((await request.post(HOME + 'api/auth/register', { data: credentials })).status()).toBe(201)
+  const login = await request.post(HOME + 'api/auth/login', { data: credentials })
+  expect(login.status()).toBe(200)
+  const headers = { Authorization: `Bearer ${(await login.json()).token}` }
+  let oldest
+  for (let i = 0; i < 13; i++) {
+    const response = await request.post(HOME + 'api/trips', { headers, data: { title: `分页行程 ${i + 1}`, days: 1 } })
+    expect(response.status()).toBe(201)
+    if (i === 0) oldest = (await response.json()).id
+  }
+
+  await page.goto(HOME + 'me')
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  const loginDialog = page.getByRole('dialog', { name: '登录', exact: true })
+  await loginDialog.getByLabel('用户名', { exact: true }).fill(username)
+  await loginDialog.getByLabel('密码', { exact: true }).fill(PASSWORD)
+  await loginDialog.getByRole('button', { name: '登录', exact: true }).last().click()
+  await expect(loginDialog).toHaveCount(0)
+  await page.getByRole('link', { name: '返回首页' }).click()
+  const list = page.getByRole('region', { name: '我的行程' })
+  const first = list.getByText('分页行程 1', { exact: true })
+  const recent = list.getByText('分页行程 13', { exact: true })
+  const more = list.getByRole('button', { name: '加载更多账号行程' })
+  await expect(recent).toBeVisible()
+  await expect(first).toHaveCount(0)
+  const nextPage = /\/api\/trips\/summaries\?cursor=/
+  await page.route(nextPage, route => route.fulfill({ status: 503, json: { detail: '隔离测试中的分页故障' } }), { times: 1 })
+  await more.click()
+  await expect(list.getByRole('alert')).toContainText('更多账号行程加载失败')
+  await expect(recent).toBeVisible()
+  await more.click()
+  await expect(first).toBeVisible()
+  await expect(more).toHaveCount(0)
+
+  await page.reload()
+  await page.getByRole('button', { name: '创建行程' }).click()
+  await page.getByRole('button', { name: /智能导入/ }).click()
+  const sheet = page.getByRole('dialog', { name: '智能导入地点/行程' })
+  await sheet.getByLabel('分享链接或正文').fill('第1天：西湖')
+  await sheet.getByRole('button', { name: '识别内容' }).click()
+  await sheet.getByRole('button', { name: '加载更多账号行程' }).click()
+  await sheet.getByLabel('保存到').selectOption({ label: '分页行程 1' })
+  await sheet.getByRole('button', { name: '确认保存' }).click()
+  await expect(page).toHaveURL(HOME + `trips/${oldest}`)
+  await expect(page.getByText(/2 天 1 晚/).first()).toBeVisible()
+})
+
 test('游客注册、修改昵称、退出及重新登录', async ({ page }) => {
   const username = 'two_' + randomUUID().replaceAll('-', '').slice(0, 16)
   await page.goto(HOME)

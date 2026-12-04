@@ -534,7 +534,7 @@ def _validated_itinerary(reply: str, collected: dict, *, require_cost_components
     return _validate_draft(_reply_object(reply), collected, require_cost_components=require_cost_components)
 
 
-def _validate_draft(it, collected, *, require_cost_components=False):
+def _validate_draft_shape(it, collected):
     try:
         expect_days = int(collected.get("days") or 0)
     except (TypeError, ValueError):
@@ -557,7 +557,11 @@ def _validate_draft(it, collected, *, require_cost_components=False):
         if not any(isinstance(item, dict) and place_name(item)
                    for item in items):
             raise ValueError(f"第 {index} 天没有地点")
+    return days
 
+
+def _validate_draft(it, collected, *, require_cost_components=False):
+    days = _validate_draft_shape(it, collected)
     requirements = schedule_requirements(collected, len(days))
     schedule_error = None
     try:

@@ -15,9 +15,10 @@
 """
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 
 from app.core import metrics
+from app.core.plan_requests import PlanningRequestMiddleware, logger as plan_logger
 from app.db.database import init_db
 from app.routers.admin import router as admin_router
 from app.routers.auth import router as auth_router
@@ -130,6 +131,7 @@ class RequestMetricsMiddleware:
         await self.app(scope, receive, send_wrapper)
 
 
+app.add_middleware(PlanningRequestMiddleware)
 app.add_middleware(RequestMetricsMiddleware)
 
 
@@ -139,15 +141,25 @@ async def health():
 
 
 @app.post("/api/clarify", response_model=ClarifyResponse)
-async def api_clarify(req: ClarifyRequest):
-    result = await clarify_turn(
-        [m.model_dump() for m in req.history],
-        req.user_input,
-        req.prev_collected,
-    )
-    return result
+async def api_clarify(req: ClarifyRequest, request: Request):
+    try:
+        result = await clarify_turn(
+            [m.model_dump() for m in req.history],
+            req.user_input,
+            req.prev_collected,
+        )
+        return ClarifyResponse.model_validate(result)
+    except Exception as exc:
+        plan_logger.error("plan_legacy_failed request_id=%s error_type=%s",
+                          request.state.plan_request_id, type(exc).__name__)
+        raise HTTPException(500, "澄清失败，请稍后重试") from None
 
 
 @app.post("/api/itinerary")
-async def api_itinerary(req: ItineraryRequest):
-    return await generate_itinerary(req.collected)
+async def api_itinerary(req: ItineraryRequest, request: Request):
+    try:
+        return await generate_itinerary(req.collected)
+    except Exception as exc:
+        plan_logger.error("plan_legacy_failed request_id=%s error_type=%s",
+                          request.state.plan_request_id, type(exc).__name__)
+        raise HTTPException(500, "生成失败，请稍后重试") from None

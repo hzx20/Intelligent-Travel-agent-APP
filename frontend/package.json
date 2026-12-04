@@ -21,6 +21,7 @@
     "test:e2e:plan-creation": "playwright test --config playwright.plan-creation.config.mjs",
     "test:e2e:plan-history": "playwright test --config playwright.plan-history.config.mjs",
     "test:e2e:trip-home": "playwright test --config playwright.trip-home.config.mjs",
+    "test:e2e:two-page": "playwright test --config playwright.two-page.config.mjs",
     "test:e2e:discovery": "playwright test --config playwright.discovery.config.mjs",
     "test:e2e:workspace": "playwright test --config playwright.workspace.config.mjs",
     "test:e2e:share-receiver": "playwright test --config playwright.share-receiver.config.mjs",

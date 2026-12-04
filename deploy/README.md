@@ -1,15 +1,21 @@
 # 部署说明（腾讯云轻量 · 2 核 4G · Ubuntu 24.04）
 
-最新进展（2026-11-17，active）：用户恢复整体目标后，真实临时systemd隔离启动/主进程中断自动重启、原JWT和同次创建重放通过；25项相关回归通过，最终34.23秒。各轮自建unit/端口/合成work独立复核已清理，生产配置及主PID未变。旧冻结计划不含最新地图前端，正式目录/有效unit仍未安装，production_ready=false。完成范围、失败修正及恢复见[本次运行交接](../docs/交接归档-systemd隔离启动与自动重启.md)。
+## 发布与回退入口
 
-本文保留现役布局及早期部署说明；拟发布服务以统一私有计划的ops/travel.service为准，不直接激活下方旧base unit或旧drop-in候选。正式操作仍需最终授权。
+按 HTTPS 切换后的布局核对发布。公开页面使用 `/travel/`，独立 HTTPS Nginx 将 `/travel/api/` 转发到私网 FastAPI。生产静态站点的宿主路径为 `/opt/continew/web/travel`。前端候选和后端发布目录独立，配置及数据分别保留在 `/opt/travel/app/.env` 和 `/opt/travel/app/backend/data`。版本目录、虚拟环境、有效 drop-in 和代理地址以发布时原机读回为准。[历史原机读回](../docs/verification/travel-recovery-origin-readback-2026-11-26.txt)
 
-线上地址：**http://134.175.137.18/travel/**
+1. 按当前提交跑离线回归及 `npm run build:travel`，为静态和应用候选保存发布编号。用 `frontend_release.py prepare/verify` 校验静态文件，用 `release_candidate.py prepare/verify/runtime` 核对应用包与目标 Python 环境。
+2. 从 `systemctl show travel -p WorkingDirectory -p FragmentPath -p DropInPaths` 和代理读回确认现役版本。保留上版的代码、有效服务配置和静态发布记录。需要启动新后端时，先在受保护的业务库副本上核对迁移和回退兼容性。
+3. 在原机配套发布流程内切换后端和静态入口。验收 HTTPS `/travel/`、`/travel/api/health`、静态文件摘要及核心页面。上线并留下回执后，才把新候选作为后续回退的依据。
+4. 回退时保全当前库及关联文件。根据静态发布记录用 `frontend_release.py status` 核对当前产物，再用 `rollback` 恢复前端入口。后端依据原机回执恢复兼容版本及服务配置，再验证健康和入口。数据库恢复依赖写入状态和独立恢复验收。[前端回退命令](#前端候选发布与回退) · [备份及正式回退手册](./PLAIN_ROLLBACK.md) · [HTTPS 切换手册](./RELEASE_RUNBOOK.md)
 
-这台服务器同时跑着另一个项目（AI 工单系统，占用 80 端口根路径）。旅行规划 Agent
-挂在 `/travel/` 子路径下，两个站点共用一个 nginx 容器，互不影响。
+兼容规划 API 的提交和取消返回 `X-Request-ID`。排查时用该值在服务日志中定位 `plan_http`，再按相同的 `job_ref` 查看 `plan_job` 的领取、结束和失败事件。同一任务重试或恢复时保留首次创建的请求编号。升级前已存在的任务可以用 `job_ref` 关联。`job_ref` 是游客任务编号的哈希摘要，Uvicorn 访问日志也会遮蔽任务路径中的原始编号。
 
-## 架构
+## 早期共享代理布局
+
+以下是独立 HTTPS 代理切换前的单容器布局、首次安装步骤及历次验收记录。当前发布使用上方入口。
+
+### 架构
 
 ```
 浏览器
@@ -24,7 +30,7 @@ continew-web（nginx 1.27 容器，80 端口）
                                    └─ 高德开放平台（POI 核实 / 天气 / 周边酒店）
 ```
 
-## 目录与进程
+### 目录与进程
 
 | 项 | 位置 |
 |---|---|
@@ -36,7 +42,7 @@ continew-web（nginx 1.27 容器，80 端口）
 | 后端服务 | `systemctl status travel`（uvicorn，0.0.0.0:8000） |
 | 反向代理 | `continew-web` 容器内的 nginx，配置在宿主机 `/opt/continew/nginx.conf` |
 
-## 首次部署
+### 首次部署
 
 ```bash
 # 1. 代码与依赖
@@ -82,7 +88,7 @@ sudo docker exec continew-web nginx -t && sudo docker exec continew-web nginx -s
   --candidate /opt/travel/releases/frontend-001 --target /opt/continew/web/travel
 ```
 
-## 日常更新
+### 日常更新
 
 ```bash
 # 后端：先按下方备份/副本演练步骤验证，再重启发布（默认单进程）
@@ -94,7 +100,7 @@ cd /opt/travel/app
 # 按下方流程使用全新候选目录，验证后再发布；保留旧哈希资源。
 ```
 
-### 前端候选、发布与回退
+## 前端候选、发布与回退
 
 以下是部署者核对目标目录和上线条件后执行的操作示例，本机本轮只在临时目录演练。先完成后端兼容升级、备份及恢复预检；合并并实际验证 nginx 配置，包含 `.vite/` 与 `.travel-deploy/` 的拒绝访问规则。候选必须放在公开站点之外，不能用整目录删除同步替代这里的操作。
 

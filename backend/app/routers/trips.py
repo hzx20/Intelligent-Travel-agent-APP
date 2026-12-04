@@ -9,7 +9,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import String, cast, delete, func, or_, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -384,6 +384,68 @@ def list_trips(response: Response, db: Session = Depends(get_db), user: User = D
     rows = (db.query(Trip).options(selectinload(Trip.days).selectinload(TripDay.items), selectinload(Trip.places))
             .filter(_accessible(user.id)).order_by(Trip.updated_at.desc(), Trip.id.desc()).all())
     return {"items": [{**_serialize(t, include_budget_review=False), 'can_delete': t.user_id == user.id} for t in rows]}
+
+
+class TripSummary(BaseModel):
+    id: int
+    title: str
+    destination: str
+    start_date: str | None
+    date_mode: str
+    flexible_start: str | None
+    flexible_end: str | None
+    cover_url: str
+    status: str
+    version: int
+    updated_at: datetime
+    day_count: int
+    place_count: int
+    can_delete: bool
+
+
+class TripSummaryPage(BaseModel):
+    items: list[TripSummary]
+    next_cursor: str | None
+
+
+@router.get('/summaries')
+def list_trip_summaries(
+    response: Response,
+    limit: int = Query(default=12, ge=1, le=50),
+    cursor: str | None = Query(default=None, min_length=1, max_length=64),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> TripSummaryPage:
+    response.headers['Cache-Control'] = 'no-store'
+    day_count = select(func.count(TripDay.id)).where(TripDay.trip_id == Trip.id).scalar_subquery()
+    scheduled_count = (select(func.count(TripItem.id)).join(TripDay, TripDay.id == TripItem.day_id)
+                       .where(TripDay.trip_id == Trip.id).scalar_subquery())
+    saved_count = select(func.count(TripPlace.id)).where(TripPlace.trip_id == Trip.id).scalar_subquery()
+    statement = select(
+        Trip.id, Trip.title, Trip.destination, Trip.start_date, Trip.date_mode, Trip.flexible_start,
+        Trip.flexible_end, Trip.cover_url, Trip.status, Trip.version, Trip.updated_at,
+        day_count.label('day_count'), (scheduled_count + saved_count).label('place_count'),
+        (Trip.user_id == user.id).label('can_delete'),
+        cast(Trip.updated_at, String).label('cursor_timestamp'),
+    ).where(_accessible(user.id))
+    if cursor is not None:
+        try:
+            timestamp, raw_id = cursor.split('|', maxsplit=1)
+            datetime.fromisoformat(timestamp)
+            trip_id = int(raw_id)
+            if not 0 < trip_id < 2**63:
+                raise ValueError('trip id out of range')
+        except ValueError as exc:
+            raise HTTPException(422, '行程分页位置无效，请刷新后重试') from exc
+        # Preserve SQLite's stored timestamp text so old values without fractions
+        # can form an exact, indexable boundary too.
+        statement = statement.where(tuple_(Trip.updated_at, Trip.id) < tuple_(timestamp, trip_id))
+
+    rows = db.execute(statement.order_by(Trip.updated_at.desc(), Trip.id.desc()).limit(limit + 1)).mappings().all()
+    items = [TripSummary(**{**row, 'date_mode': row.date_mode or ('specific' if row.start_date else 'flexible')})
+             for row in rows[:limit]]
+    next_cursor = f'{rows[limit - 1].cursor_timestamp}|{rows[limit - 1].id}' if len(rows) > limit else None
+    return TripSummaryPage(items=items, next_cursor=next_cursor)
 
 
 @router.post('/{trip_id}/delete', status_code=204)

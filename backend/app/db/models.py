@@ -226,6 +226,7 @@ class PlanGenerationJob(Base):
     text: Mapped[str] = mapped_column(Text,default='')
     result_json: Mapped[str | None] = mapped_column(Text,nullable=True)
     request_json: Mapped[str] = mapped_column(Text)
+    origin_request_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     plan_id: Mapped[int | None] = mapped_column(Integer,nullable=True)
     error: Mapped[str] = mapped_column(String(300),default='')
     attempts: Mapped[int] = mapped_column(Integer,default=0)

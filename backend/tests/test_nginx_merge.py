@@ -39,6 +39,8 @@ def test_merge_preserves_other_application_and_replaces_only_travel():
     assert 'synthetic-private-value' not in json.dumps(report)
     assert 'location ^~ /travel/.travel-deploy/' in candidate
     assert 'map_hash_bucket_size 128;' in candidate
+    for path in ('clarify', 'itinerary'):
+        assert f'"POST:/travel/api/{path}" $binary_remote_addr;' in candidate
 
 
 def test_merge_is_byte_idempotent():

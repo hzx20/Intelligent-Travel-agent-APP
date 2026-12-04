@@ -7,6 +7,7 @@ import os
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.schema import CreateIndex
 
 # 本文件位于 backend/app/db/，项目根在上三级
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -44,9 +45,11 @@ def _add_missing_columns():
     from sqlalchemy import inspect, text
     from uuid import uuid4
 
-    insp = inspect(engine)
-    tables = insp.get_table_names()
     with engine.begin() as conn:
+        # Keep schema inspection and ALTER TABLE serialized across worker startups.
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        insp = inspect(conn)
+        tables = insp.get_table_names()
         if 'spots' in tables and 'paid_confirmed' not in {c['name'] for c in insp.get_columns('spots')}:
             conn.execute(text('ALTER TABLE spots ADD COLUMN paid_confirmed BOOLEAN NOT NULL DEFAULT 0'))
         if 'users' in tables:
@@ -104,6 +107,10 @@ def _add_missing_columns():
             existing = {c["name"] for c in insp.get_columns("guest_trip_imports")}
             if "payload_hash" not in existing:
                 conn.execute(text("ALTER TABLE guest_trip_imports ADD COLUMN payload_hash VARCHAR(64) DEFAULT ''"))
+        if 'plan_generation_jobs' in tables:
+            existing = {c['name'] for c in insp.get_columns('plan_generation_jobs')}
+            if 'origin_request_id' not in existing:
+                conn.execute(text("ALTER TABLE plan_generation_jobs ADD COLUMN origin_request_id VARCHAR(32)"))
 
 
 def init_db():
@@ -113,3 +120,5 @@ def init_db():
 
     Base.metadata.create_all(engine)
     _add_missing_columns()
+    with engine.begin() as conn:
+        conn.execute(CreateIndex(trip_models.trip_summary_order_index, if_not_exists=True))

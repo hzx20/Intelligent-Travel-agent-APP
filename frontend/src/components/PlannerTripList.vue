@@ -10,13 +10,18 @@ const props = defineProps({
   error: String,
   accountId: { type: Number, default: 0 },
   displayOnly: Boolean,
+  hasMore: Boolean,
+  loadingMore: Boolean,
+  pageError: String,
 })
-const emit = defineEmits(['open', 'create', 'deleted', 'refresh'])
+const emit = defineEmits(['open', 'deleted', 'refresh', 'load-more'])
 const revealed = ref(null), deleting = ref(null), message = ref('')
 const statusLabels = { planning: '规划中', upcoming: '即将出发', completed: '行程已结束' }
 
 const local = trip => isGuestTripId(String(trip.id))
 const canDelete = trip => local(trip) || (props.accountId > 0 && trip.can_delete === true)
+const dayCount = trip => trip.day_count ?? trip.days.length
+const placeCount = trip => trip.place_count ?? (trip.days.reduce((n, day) => n + day.items.length, 0) + (trip.places || []).length)
 function openTrip(trip) {
   if (revealed.value !== null) { revealed.value = null; return }
   emit('open', trip.id)
@@ -46,7 +51,7 @@ watch(() => props.accountId, () => { revealed.value = null; message.value = '' }
 <template>
   <section v-if="displayOnly" class="my-trips" aria-label="我的行程">
     <div class="section-head"><h2>我的行程</h2></div>
-    <div v-if="!trips.length && !loading && !error" class="empty">
+    <div v-if="!trips.length && !loading && !error && !hasMore" class="empty">
       <div class="travel-art" aria-hidden="true">
         <div class="folded-map"><i></i><i></i><i></i></div>
         <div class="route-line"></div><span class="map-pin"></span><span class="flight">✈</span>
@@ -58,8 +63,8 @@ watch(() => props.accountId, () => { revealed.value = null; message.value = '' }
         <div class="personal-card">
           <span class="card-copy"><small>{{ local(trip) ? '本机 · ' : '' }}{{ statusLabels[trip.status] || '规划中' }}</small>
             <strong>{{ trip.title }}</strong>
-            <span>{{ tripDateSummary(trip) }} · {{ trip.days.length }} 天</span>
-            <span>{{ trip.days.reduce((n, day) => n + day.items.length, 0) + (trip.places || []).length }} 个地点</span>
+            <span>{{ tripDateSummary(trip) }} · {{ dayCount(trip) }} 天</span>
+            <span>{{ placeCount(trip) }} 个地点</span>
           </span>
           <img v-if="trip.cover_url || trip.cover" :src="trip.cover_url || trip.cover" alt="" draggable="false">
         </div>
@@ -68,7 +73,7 @@ watch(() => props.accountId, () => { revealed.value = null; message.value = '' }
   </section>
   <section v-else class="my-trips" aria-label="我的行程" @keydown.esc="revealed = null">
     <div class="section-head"><h2>我的行程</h2></div>
-    <div v-if="!trips.length && !loading && !error" class="empty">
+    <div v-if="!trips.length && !loading && !error && !hasMore" class="empty">
       <div class="travel-art" aria-hidden="true">
         <div class="folded-map"><i></i><i></i><i></i></div>
         <div class="route-line"></div><span class="map-pin"></span><span class="flight">✈</span>
@@ -80,8 +85,8 @@ watch(() => props.accountId, () => { revealed.value = null; message.value = '' }
         <button type="button" class="personal-card" :disabled="deleting !== null" @click="openTrip(trip)">
           <span class="card-copy"><small>{{ local(trip) ? '本机 · ' : '' }}{{ statusLabels[trip.status] || '规划中' }}</small>
             <strong>{{ trip.title }}</strong>
-            <span>{{ tripDateSummary(trip) }} · {{ trip.days.length }} 天</span>
-            <span>{{ trip.days.reduce((n, day) => n + day.items.length, 0) + (trip.places || []).length }} 个地点</span>
+            <span>{{ tripDateSummary(trip) }} · {{ dayCount(trip) }} 天</span>
+            <span>{{ placeCount(trip) }} 个地点</span>
           </span>
           <img v-if="trip.cover_url || trip.cover" :src="trip.cover_url || trip.cover" alt="" draggable="false">
         </button>
@@ -94,6 +99,13 @@ watch(() => props.accountId, () => { revealed.value = null; message.value = '' }
         </button>
       </div>
     </div>
+    <p v-if="error" class="delete-error" role="alert">{{ error }}
+      <button type="button" @click="emit('refresh')">重新加载行程</button>
+    </p>
+    <p v-if="pageError" class="delete-error" role="alert">{{ pageError }}</p>
+    <button v-if="hasMore" class="next-page" type="button" :disabled="loadingMore" @click="emit('load-more')">
+      {{ loadingMore ? '正在加载行程…' : '加载更多账号行程' }}
+    </button>
     <p v-if="message" class="delete-error" role="alert">{{ message }}
       <button type="button" @click="message = ''; revealed = null; emit('refresh')">刷新行程</button>
     </p>
@@ -125,5 +137,6 @@ watch(() => props.accountId, () => { revealed.value = null; message.value = '' }
 .remove { position: absolute; top: 42px; right: 10px; padding: 11px 16px; border: 0; border-radius: 10px; background: white; color: #a52f38; font-weight: 700; box-shadow: 0 4px 16px #0002; }
 .delete-error { color: #922831; line-height: 1.6; }
 .delete-error button { color: inherit; border: 0; background: transparent; text-decoration: underline; }
+.next-page { display: block; min-height: 44px; margin: 16px auto; padding: 8px 18px; border: 1px solid #d3dfe7; border-radius: 22px; background: #fff; color: #334d5e; }
 button:focus-visible { outline: 3px solid #24789d; outline-offset: -4px; }
 </style>

@@ -1,0 +1,60 @@
+[
+  {
+    "id": "chengdu-lunch-rest-and-citation",
+    "collected": {"destination": "成都", "days": 1, "budget": 200, "preferences": "每天保留午餐和休息"},
+    "expected_schedule": {"daily_rest": "midday", "daily_lunch": true},
+    "references": [{"title": "成都·观光", "content": "武侯祠与锦里相邻，可在同一天游览。"}],
+    "expected_citations": [{"day": 1, "name": "武侯祠", "ref_ids": [1]}],
+    "reply": {
+      "budget_format": "items_and_additions_v1",
+      "additional_costs": [],
+      "days": [{"day": 1, "items": [
+        {"poi": "武侯祠", "type": "景点", "time": "09:00", "duration_min": 120, "cost_estimate": 50, "cost_category": "门票"},
+        {"poi": "", "type": "餐饮", "time": "12:00", "duration_min": 45, "cost_estimate": 60, "cost_category": "餐饮"},
+        {"poi": "", "type": "休息", "time": "13:00", "duration_min": 60, "cost_estimate": 0, "cost_category": "其他"},
+        {"poi": "杜甫草堂", "type": "景点", "time": "15:00", "duration_min": 120, "cost_estimate": 50, "cost_category": "门票"}
+      ]}]
+    }
+  },
+  {
+    "id": "malformed-json",
+    "collected": {"destination": "杭州", "days": 1},
+    "reply": "```json\n{\"days\": [}\n```"
+  },
+  {
+    "id": "missing-required-rest",
+    "collected": {"destination": "杭州", "days": 1, "preferences": "每天午休"},
+    "expected_schedule": {"daily_rest": "midday"},
+    "reply": {
+      "budget_format": "items_and_additions_v1",
+      "additional_costs": [],
+      "days": [{"day": 1, "items": [
+        {"poi": "良渚博物院", "type": "室内场馆", "time": "09:00", "cost_estimate": 0, "cost_category": "门票"}
+      ]}]
+    }
+  },
+  {
+    "id": "over-budget",
+    "collected": {"destination": "杭州", "days": 1, "budget": 80},
+    "reply": {
+      "budget_format": "items_and_additions_v1",
+      "additional_costs": [{"name": "市内往返", "category": "交通", "amount": 50}],
+      "days": [{"day": 1, "items": [
+        {"poi": "灵隐寺", "type": "景点", "time": "09:00", "cost_estimate": 65, "cost_category": "门票"}
+      ]}]
+    }
+  },
+  {
+    "id": "citation-alias-miss",
+    "collected": {"destination": "成都", "days": 1},
+    "references": [{"title": "成都·展览", "content": "成博常设展介绍城市历史。"}],
+    "expected_citations": [{"day": 1, "name": "成都博物馆", "ref_ids": [1]}],
+    "reply": {
+      "budget_format": "items_and_additions_v1",
+      "additional_costs": [],
+      "days": [{"day": 1, "items": [
+        {"poi": "成都博物馆", "type": "室内场馆", "time": "09:00", "cost_estimate": 0, "cost_category": "门票"}
+      ]}]
+    }
+  }
+]

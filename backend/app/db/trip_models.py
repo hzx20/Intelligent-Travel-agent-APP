@@ -1,7 +1,7 @@
 """Editable trips, separate from immutable AI planning snapshots."""
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.database import Base
@@ -31,6 +31,9 @@ class Trip(Base):
     updated_at: Mapped[datetime] = mapped_column(default=now_local, onupdate=now_local)
     days: Mapped[list["TripDay"]] = relationship(cascade="all, delete-orphan", order_by="TripDay.day_number")
     places: Mapped[list["TripPlace"]] = relationship(cascade="all, delete-orphan", order_by="TripPlace.id")
+
+
+trip_summary_order_index = Index('ix_trips_user_updated_id', Trip.user_id, Trip.updated_at.desc(), Trip.id.desc())
 
 
 class TripDay(Base):

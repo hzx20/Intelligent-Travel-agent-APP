@@ -16,8 +16,10 @@ from dataclasses import dataclass, field
 from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 from fastapi import HTTPException
+from app.core.plan_requests import plan_job_ref
 from app.db.database import SessionLocal
 from app.db.models import AiPlan, PlanGenerationJob, PlanCreationRequest, User
+from app.schemas import MAX_PLAN_MESSAGES, MAX_PLAN_MESSAGE_CHARS
 
 logger = logging.getLogger('uvicorn.error')
 SESSION_FACTORY = SessionLocal
@@ -25,8 +27,6 @@ JOB_TTL_SEC = 30 * 60
 LEASE_SECONDS = 60
 MAX_ATTEMPTS = 2
 MAX_LOCAL_WORKERS = 4
-MAX_SNAPSHOT_MSGS = 200
-MAX_MSG_TEXT = 4000
 _jobs: dict[str, 'PlanJob'] = {}  # Execution handles only; never a read source.
 _scheduler = None
 _stopping = False
@@ -58,6 +58,7 @@ class PlanJob:
     attempts: int = 0
     lease_token: str = ''
     task: asyncio.Task | None = None
+    origin_request_id: str | None = None
 
     def emit(self, kind, data):
         events = [*self.events,{'seq':self.seq+1,'type':kind,'data':data}]
@@ -82,7 +83,15 @@ def _loaded(row):
                    result=json.loads(row.result_json) if row.result_json else None,
                    plan_id=row.plan_id,error=row.error,request=json.loads(row.request_json),
                    created_at=row.created_at,updated_at=row.updated_at,attempts=row.attempts,
-                   lease_token=row.lease_token)
+                   lease_token=row.lease_token,origin_request_id=row.origin_request_id)
+
+
+def _log_job(event, job, *, status="-", error_type="-", level=logging.INFO):
+    logger.log(
+        level, "plan_job event=%s request_id=%s job_ref=%s attempt=%s status=%s error_type=%s",
+        event, job.origin_request_id or "-", plan_job_ref(job.id),
+        job.attempts, status, error_type,
+    )
 
 
 def _fence(job):
@@ -90,21 +99,24 @@ def _fence(job):
             PlanGenerationJob.lease_token == job.lease_token,PlanGenerationJob.lease_until > time.time())
 
 
-def _new_row(user_id,payload):
+def _new_row(user_id,payload,origin_request_id):
     now = time.time()
     return PlanGenerationJob(id=uuid.uuid4().hex,user_id=user_id or None,
-        session_id=str(payload.get('session_id') or ''),request_json=_json(payload),created_at=now,updated_at=now)
+        session_id=str(payload.get('session_id') or ''),request_json=_json(payload),
+        origin_request_id=origin_request_id,created_at=now,updated_at=now)
 
 
 def _kick(job):
-    try: _start_job(job.id)
-    except Exception: logger.exception('Planning task committed; awaiting scheduler job=%s',job.id)
+    try:
+        _start_job(job.id)
+    except Exception as exc:
+        _log_job("kick_failed", job, error_type=type(exc).__name__, level=logging.ERROR)
 
 
-def create_job(*, user_id, payload):
+def create_job(*, user_id, payload, origin_request_id=None):
     payload = {**payload,'messages':clean_messages(payload.get('messages'))}
     with SESSION_FACTORY() as db:
-        row = _new_row(user_id,payload)
+        row = _new_row(user_id,payload,origin_request_id)
         db.add(row); db.commit(); job = _loaded(row)
     _kick(job)
     return job
@@ -128,7 +140,7 @@ def _creation_out(row,request_id,user_id,status=None):
             'request_id':request_id,'owner_id':user_id}
 
 
-def create_once(*,user_id,payload,request_id,guest_key=None):
+def create_once(*,user_id,payload,request_id,guest_key=None,origin_request_id=None):
     owner,rid,payload,digest = _creation_context(user_id,payload,request_id,guest_key)
     for _ in range(3):
         with SESSION_FACTORY() as db:
@@ -139,7 +151,7 @@ def create_once(*,user_id,payload,request_id,guest_key=None):
                 if row is None or row.status!='running' and row.updated_at<time.time()-JOB_TTL_SEC:
                     raise HTTPException(410,'本次规划已取消或过期，不会重新创建。请核对历史方案。')
                 return _creation_out(row,rid,user_id),False
-            row = _new_row(user_id,payload)
+            row = _new_row(user_id,payload,origin_request_id)
             db.add(row);db.flush()
             db.add(PlanCreationRequest(owner_key=owner,user_id=user_id or None,request_id=rid,payload_hash=digest,job_id=row.id))
             try: db.commit(); job=_loaded(row)
@@ -173,6 +185,7 @@ def cancel_creation(*,user_id,payload,request_id,guest_key=None):
             if changed.rowcount!=1:db.rollback();continue
             receipt.cancelled=True
             db.commit();reply=_creation_out(row,rid,user_id,'cancelled');jid=row.id
+        _log_job("finished", row, status="cancelled")
         _cancel_local(jid)
         return reply
     raise HTTPException(409,'停止状态正在变化，请继续核对本次提交。')
@@ -214,6 +227,7 @@ def cancel_job(job_id,user_id):
                         lease_token='',lease_until=0,updated_at=time.time()))
             if changed.rowcount != 1: db.rollback(); continue
             db.commit()
+        _log_job("finished", job, status="cancelled")
         _cancel_local(job_id)
         return True
     from fastapi import HTTPException
@@ -239,9 +253,11 @@ def _start_job(job_id):
     if job is None: return
     _jobs[job_id] = job
     job.task = asyncio.create_task(run_job(job))
+    _log_job("started", job, status="running")
     def finished(task):
         if _jobs.get(job_id) is job: _jobs.pop(job_id,None)
-        if not task.cancelled() and task.exception(): logger.error('Planning worker failed: %s',type(task.exception()).__name__)
+        if not task.cancelled() and task.exception():
+            _log_job("worker_failed", job, error_type=type(task.exception()).__name__, level=logging.ERROR)
     job.task.add_done_callback(finished)
 
 
@@ -254,8 +270,8 @@ async def _heartbeat(job):
                     .values(lease_until=time.time()+LEASE_SECONDS))
                 db.commit()
             if alive.rowcount == 1: continue
-        except Exception:
-            logger.exception('Planning lease renewal failed job=%s',job.id)
+        except Exception as exc:
+            _log_job("lease_renewal_failed", job, error_type=type(exc).__name__, level=logging.ERROR)
         if job.task: job.task.cancel()
         return
 
@@ -280,10 +296,10 @@ def _finish(job, result, status='done', final=None):
                 try:
                     with db.begin_nested():
                         db.add(record); db.flush(); plan_id = record.id;plan_version=record.version;plan_revision=record.revision
-                except Exception:
+                except Exception as exc:
                     # Preserve the generated result even when history cannot
                     # be saved; the task completion itself still must commit.
-                    logger.exception('规划历史落库失败 job=%s',job.id)
+                    _log_job("history_save_failed", job, error_type=type(exc).__name__, level=logging.ERROR)
                     plan_id = None
         result = {**result,'plan_id':plan_id,'saved':plan_id is not None,'plan_version':plan_version,'plan_revision':plan_revision}
         events = [*job.events,{'seq':job.seq+1,'type':'result','data':result}]
@@ -291,6 +307,7 @@ def _finish(job, result, status='done', final=None):
             .values(status=status,seq=job.seq+1,events_json=_json(events),result_json=_json(result),
                     plan_id=plan_id,error=result.get('error',''),lease_token='',lease_until=0,updated_at=time.time()))
         db.commit()
+    _log_job("finished", job, status=status)
 
 
 async def iter_updates(state):
@@ -333,8 +350,8 @@ async def run_job(job):
         # Shutdown leaves the lease to expire; explicit cancellation is already
         # committed. Neither may overwrite cancellation or a newer executor.
         pass
-    except Exception:
-        logger.exception('后台规划任务失败 job=%s',job.id)
+    except Exception as exc:
+        _log_job("generation_failed", job, error_type=type(exc).__name__, level=logging.ERROR)
         from app.core.config import settings
         error = '未配置 AI 密钥，请联系站点管理员' if not settings.zhipu_api_key else '生成失败，请稍后重试'
         try: _finish(job,{'done':False,'error':error},status='error')
@@ -352,15 +369,20 @@ def _maintenance():
         db.execute(delete(PlanGenerationJob).where(PlanGenerationJob.status!='running',PlanGenerationJob.updated_at<now-JOB_TTL_SEC))
         exhausted = db.query(PlanGenerationJob).filter(PlanGenerationJob.status=='running',
             PlanGenerationJob.lease_until<=now,PlanGenerationJob.attempts>=MAX_ATTEMPTS).all()
+        finished = []
         for row in exhausted:
             error = '服务多次中断，本次生成已停止，请重新开始。'
             result = {'done':False,'error':error}
             events = [*json.loads(row.events_json),{'seq':row.seq+1,'type':'result','data':result}]
-            db.execute(update(PlanGenerationJob).where(PlanGenerationJob.id==row.id,
+            changed = db.execute(update(PlanGenerationJob).where(PlanGenerationJob.id==row.id,
                 PlanGenerationJob.status=='running',PlanGenerationJob.lease_until<=now,PlanGenerationJob.seq==row.seq)
                 .values(status='error',seq=row.seq+1,events_json=_json(events),result_json=_json(result),
                         error=error,lease_token='',lease_until=0,updated_at=now))
+            if changed.rowcount == 1:
+                finished.append(row)
         db.commit()
+        for row in finished:
+            _log_job("finished", row, status="error", error_type="AttemptsExhausted")
         return [row[0] for row in db.query(PlanGenerationJob.id).filter(PlanGenerationJob.status=='running',
                 PlanGenerationJob.lease_until<=now,PlanGenerationJob.attempts<MAX_ATTEMPTS).order_by(PlanGenerationJob.created_at).limit(20)]
 
@@ -369,7 +391,8 @@ async def _scheduler_loop():
     while True:
         try:
             for job_id in _maintenance(): _start_job(job_id)
-        except Exception: logger.exception('Planning scheduler failed')
+        except Exception as exc:
+            logger.error("plan_scheduler_failed error_type=%s", type(exc).__name__)
         await asyncio.sleep(1)
 
 
@@ -391,6 +414,6 @@ async def stop_scheduler():
 
 def clean_messages(msgs):
     out = []
-    for m in (msgs or [])[:MAX_SNAPSHOT_MSGS]:
-        if isinstance(m,dict): out.append({'role':str(m.get('role') or 'user')[:10],'text':str(m.get('text') or '')[:MAX_MSG_TEXT]})
+    for m in (msgs or [])[:MAX_PLAN_MESSAGES]:
+        if isinstance(m,dict): out.append({'role':str(m.get('role') or 'user')[:10],'text':str(m.get('text') or '')[:MAX_PLAN_MESSAGE_CHARS]})
     return out

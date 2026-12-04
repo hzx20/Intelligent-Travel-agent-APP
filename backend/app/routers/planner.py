@@ -12,33 +12,37 @@ import math
 import time
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response, HTTPException, Query
+from fastapi import APIRouter, Depends, Request, Response, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 from sqlalchemy import update
 
+from app.core.plan_requests import plan_job_ref
 from app.db.database import get_db
 from app.db.models import AiPlan, User
 from app.routers.auth import get_current_user_optional
+from app.schemas import BoundedPlanInput, MAX_PLAN_MESSAGES, MAX_PLAN_USER_INPUT_CHARS, Message
 from app.services import plan_jobs
 from app.services.plan_jobs import clean_messages
 
 router = APIRouter(prefix="/api/plan", tags=["plan"])
 
 
-class StreamIn(BaseModel):
-    history: list[dict] = Field(default_factory=list,max_length=200)
-    user_input: str = Field(min_length=1, max_length=500)
+class StreamIn(BoundedPlanInput):
+    history: list[dict] = Field(default_factory=list, max_length=MAX_PLAN_MESSAGES)
+    user_input: str = Field(min_length=1, max_length=MAX_PLAN_USER_INPUT_CHARS)
     prev_collected: dict = Field(default_factory=dict)
     session_id: str = Field(default="", max_length=50)
-    messages: list[dict] = Field(default_factory=list,max_length=200)  # 对话快照
+    messages: list[dict] = Field(default_factory=list, max_length=MAX_PLAN_MESSAGES)  # 对话快照
 
-    @model_validator(mode='after')
-    def bound_payload(self):
-        if len(self.model_dump_json().encode('utf-8')) > 256*1024:
-            raise ValueError('规划输入过大，请缩短对话后再试。')
-        return self
+    @field_validator("history")
+    @classmethod
+    def validate_history(cls, history):
+        # Validate without rewriting the payload used by existing creation receipts.
+        for item in history:
+            Message.model_validate(item)
+        return history
 
 
 class SnapshotIn(BaseModel):
@@ -121,6 +125,7 @@ def plan_history(
 @router.post("/jobs")
 async def create_plan_job(
     body: StreamIn,
+    request: Request,
     response: Response,
     user: User | None = Depends(get_current_user_optional),
 ):
@@ -133,7 +138,9 @@ async def create_plan_job(
     job = plan_jobs.create_job(
         user_id=(user.id if user else 0),
         payload=body.model_dump(),
+        origin_request_id=getattr(request.state, "plan_request_id", None),
     )
+    request.state.plan_job_ref = plan_job_ref(job.id)
     return {"job_id": job.id, "status": job.status}
 
 
@@ -144,18 +151,23 @@ def job_capabilities(response:Response):
 
 
 @router.post('/jobs/create')
-async def create_plan_once(body:ReliablePlanIn,response:Response,user:User|None=Depends(get_current_user_optional)):
+async def create_plan_once(body:ReliablePlanIn,request:Request,response:Response,user:User|None=Depends(get_current_user_optional)):
     reply,created=plan_jobs.create_once(user_id=user.id if user else 0,
-        payload=body.model_dump(exclude={'request_id','guest_key'}),request_id=body.request_id,guest_key=body.guest_key)
+        payload=body.model_dump(exclude={'request_id','guest_key'}),request_id=body.request_id,
+        guest_key=body.guest_key,origin_request_id=getattr(request.state, "plan_request_id", None))
+    request.state.plan_job_ref = plan_job_ref(reply['job_id'])
     response.headers['Cache-Control']='no-store';response.status_code=201 if created else 200
     return reply
 
 
 @router.post('/jobs/create/cancel')
-def cancel_plan_creation(body:ReliablePlanIn,response:Response,user:User|None=Depends(get_current_user_optional)):
+def cancel_plan_creation(body:ReliablePlanIn,request:Request,response:Response,user:User|None=Depends(get_current_user_optional)):
     response.headers['Cache-Control']='no-store'
-    return plan_jobs.cancel_creation(user_id=user.id if user else 0,
+    reply = plan_jobs.cancel_creation(user_id=user.id if user else 0,
         payload=body.model_dump(exclude={'request_id','guest_key'}),request_id=body.request_id,guest_key=body.guest_key)
+    if reply['job_id']:
+        request.state.plan_job_ref = plan_job_ref(reply['job_id'])
+    return reply
 
 
 @router.get("/jobs/active")
@@ -196,6 +208,7 @@ def poll_plan_job(
 @router.delete("/jobs/{job_id}")
 def cancel_plan_job(
     job_id: str,
+    request: Request,
     user: User | None = Depends(get_current_user_optional),
 ):
     """取消任务。用户开新会话时顺手掐掉，别让旧任务白烧模型调用。"""
@@ -204,6 +217,7 @@ def cancel_plan_job(
     ok = plan_jobs.cancel_job(job_id, user.id if user else 0)
     if not ok:
         raise HTTPException(404, "任务不存在或已过期")
+    request.state.plan_job_ref = plan_job_ref(job_id)
     return {"ok": True, "job_id": job_id}
 
 
@@ -379,6 +393,7 @@ def update_snapshot(plan_id:int,body:SnapshotIn,response:Response,
 @router.post("/stream")
 async def plan_stream(
     body: StreamIn,
+    request: Request,
     user: User | None = Depends(get_current_user_optional),
 ):
     """SSE 兼容入口（外部集成 / 调试用；前端 v1.3 起改用 /jobs）。
@@ -390,7 +405,9 @@ async def plan_stream(
     job = plan_jobs.create_job(
         user_id=(user.id if user else 0),
         payload=body.model_dump(),
+        origin_request_id=getattr(request.state, "plan_request_id", None),
     )
+    request.state.plan_job_ref = plan_job_ref(job.id)
 
     async def event_stream():
         since = 0

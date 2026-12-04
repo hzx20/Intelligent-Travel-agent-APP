@@ -40,9 +40,15 @@ async def clarify_turn(history, user_input, prev_collected=None):
     if prev_collected is None:
         prev_collected = {}
 
+    # Legacy clients can send a system role in their transcript. Keep server
+    # instructions as the only system message sent to the provider.
+    dialogue = [
+        {**message, "role": "user"} if message["role"] == "system" else message
+        for message in history
+    ]
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        *history,
+        *dialogue,
         {
             "role": "user",
             "content": f"【已收集信息】{json.dumps(prev_collected, ensure_ascii=False)}\n【用户本轮输入】{user_input}",

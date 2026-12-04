@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { createServer } from 'node:net'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -15,9 +16,8 @@ export default async function setup(config) {
   const tempParent = await realpath(tmpdir())
   const taskRoot = await mkdtemp(join(tempParent, 'travel-browser-accounts-'))
   const backend = fileURLToPath(new URL('../../backend/', import.meta.url))
-  const python = process.env.TRAVEL_E2E_PYTHON || fileURLToPath(new URL(
-    process.platform === 'win32' ? '../../../.venv-analysis/Scripts/python.exe' : '../../../.venv-analysis/bin/python',
-    import.meta.url))
+  const projectPython = join(backend, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
+  const python = process.env.TRAVEL_E2E_PYTHON || (existsSync(projectPython) ? projectPython : 'python')
   const serverArgs = config?.metadata?.adminFixture === true
     ? [fileURLToPath(new URL('./admin-backend.py',import.meta.url))]
     : config?.metadata?.guideImportFixture === true
@@ -31,27 +31,42 @@ export default async function setup(config) {
     : config?.metadata?.seedSpots === true
     ? [fileURLToPath(new URL('./spot-backend.py',import.meta.url))]
     : ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '18963', '--log-level', 'warning']
-  const server = spawn(python, serverArgs, {
-    cwd: backend, windowsHide: true,
-    env: { ...process.env, TRAVEL_DATA_DIR: join(taskRoot, 'data'),
-      JWT_SECRET: randomBytes(32).toString('hex'), ZHIPU_API_KEY: '', AMAP_API_KEY: '',
-      AMAP_JS_KEY: '', AMAP_JS_SECURITY_CODE: '', PYTHONUNBUFFERED: '1' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
+  let server, done
   let logs = '', spawnError = null, exited = false
-  server.stdout.on('data', chunk => { logs = (logs+chunk).slice(-6000) })
-  server.stderr.on('data', chunk => { logs = (logs+chunk).slice(-6000) })
-  server.on('error', error => { spawnError = error })
-  const done = new Promise(resolveDone => server.once('close', () => { exited = true; resolveDone() }))
   async function cleanup() {
-    if (!exited) { server.kill(); await Promise.race([done, delay(5000)]) }
-    if (!exited) { server.kill('SIGKILL'); await done }
+    if (server && !exited) { server.kill(); await Promise.race([done, delay(5000)]) }
+    if (server && !exited) { server.kill('SIGKILL'); await done }
     // Only remove the exact generated directory under the verified temp parent.
     assert.equal(dirname(resolve(taskRoot)), tempParent)
     assert(basename(taskRoot).startsWith('travel-browser-accounts-'))
     await rm(taskRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
   try {
+    const fixtureEnv = join(taskRoot, 'fixture.env')
+    await writeFile(fixtureEnv, '')
+    server = spawn(python, serverArgs, {
+      cwd: backend, windowsHide: true,
+      env: {
+        ...process.env,
+        TRAVEL_ENV_FILE: fixtureEnv,
+        TRAVEL_DATA_DIR: join(taskRoot, 'data'),
+        JWT_SECRET: randomBytes(32).toString('hex'),
+        ZHIPU_API_KEY: '',
+        AMAP_API_KEY: '',
+        AMAP_JS_KEY: '',
+        AMAP_JS_SECURITY_CODE: '',
+        QWEATHER_API_KEY: '',
+        QWEATHER_API_HOST: '',
+        VARIFLIGHT_API_KEY: '',
+        RERANK_ENABLED: 'false',
+        PYTHONUNBUFFERED: '1',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    server.stdout.on('data', chunk => { logs = (logs+chunk).slice(-6000) })
+    server.stderr.on('data', chunk => { logs = (logs+chunk).slice(-6000) })
+    server.on('error', error => { spawnError = error })
+    done = new Promise(resolveDone => server.once('close', () => { exited = true; resolveDone() }))
     const deadline = Date.now()+30000
     while (true) {
       if (spawnError) throw spawnError

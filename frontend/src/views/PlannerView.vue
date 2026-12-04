@@ -23,6 +23,7 @@ const route = useRoute(), router = useRouter(), { user } = useAuth()
 const screen = computed(() => route.path === '/' ? 'home' : route.path === '/trips/new' ? 'search' : route.path === '/trips/recommendations' ? 'recommendations' : route.path === '/trips/draft' ? 'draft' : route.path.startsWith('/trips/featured/') ? 'featured' : 'personal')
 const destination = computed(() => String(route.query.destination || ''))
 const list = ref([]), featured = ref([]), trip = ref(null), query = ref(''), suggestions = ref([]), selected = ref(0)
+const tripsCursor = ref(null), loadingTripPage = ref(false), tripPageError = ref(''), tripListError = ref('')
 const loading = ref(false), busy = ref(false), readingClipboard = ref(false), error = ref(''), tab = ref(0), panel = ref(''), preview = ref(null), input = ref(''), target = ref('new'), copied = ref(false)
 const form = reactive({name:'', start_time:'', note:''}), editItem = ref(null), editVersion = ref(null), titleForm = reactive({title:'', start_date:''})
 const draft = () => ({ title: `${destination.value || '新'}旅行`, destination: destination.value, start_date:null, days:[{id:1,day_number:1,theme:'',items:[]}], places:[] })
@@ -120,22 +121,46 @@ function dateLabel(day) {
 }
 function itemCount(t) { return (t.days || []).reduce((n,d) => n+(d.items || []).length,0) + (t.places || []).length }
 function errorText(e) { return e?.message || '操作失败，请重试。' }
+function latestTrips(rows) {
+  return rows.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
+}
+async function loadMoreTrips() {
+  if (!tripsCursor.value || !user.value || loadingTripPage.value) return
+  const run = generation
+  const params = new URLSearchParams({ cursor: tripsCursor.value })
+  tripPageError.value = ''
+  loadingTripPage.value = true
+  try {
+    const page = await api.get(`/api/trips/summaries?${params}`)
+    if (run !== generation) return
+    const byId = new Map(list.value.map(trip => [trip.id, trip]))
+    for (const trip of page.items) byId.set(trip.id, trip)
+    list.value = latestTrips([...byId.values()])
+    tripsCursor.value = page.next_cursor
+  } catch (e) {
+    if (run === generation) tripPageError.value = `更多账号行程加载失败：${errorText(e)}`
+  } finally {
+    if (run === generation) loadingTripPage.value = false
+  }
+}
+function tripDeleted(id) { list.value = list.value.filter(trip => trip.id !== id) }
 async function load() {
   const run = ++generation; loading.value = true; error.value = ''; trip.value = null; tab.value = 0; copied.value = false
+  tripsCursor.value = null; loadingTripPage.value = false; tripPageError.value = ''; tripListError.value = ''
   try {
     if (screen.value === 'home') {
       list.value = []
       const [account, local, cards] = await Promise.allSettled([
-        user.value ? api.get('/api/trips') : Promise.resolve({items:[]}), guestTrips.list(), api.get('/api/featured-trips')
+        user.value ? api.get('/api/trips/summaries') : Promise.resolve({items:[]}), guestTrips.list(), api.get('/api/featured-trips')
       ])
       if (run !== generation) return
       const failures = []
       if (account.status === 'rejected') failures.push(`账号行程加载失败：${errorText(account.reason)}`)
       if (local.status === 'rejected') failures.push(`本机行程加载失败：${errorText(local.reason)}`)
-      list.value = [...(account.status === 'fulfilled' ? account.value.items || [] : []),
-        ...(local.status === 'fulfilled' ? local.value.items || [] : [])]
-        .sort((a,b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
-      if (failures.length) error.value = failures.join('；')
+      list.value = latestTrips([...(account.status === 'fulfilled' ? account.value.items || [] : []),
+        ...(local.status === 'fulfilled' ? local.value.items || [] : [])])
+      if (account.status === 'fulfilled') tripsCursor.value = account.value.next_cursor
+      tripListError.value = failures.join('；')
       if (cards.status === 'fulfilled') featured.value = cards.value.items || []; else featured.value=[]
       await restoreFeaturedReturn()
     } else if (screen.value === 'search') {
@@ -286,7 +311,9 @@ async function addDay(){if(screen.value==='draft'){trip.value.days.push({id:Date
     </section>
     <button class="explore-entry" @click="router.push('/spots')"><span>地点探索</span><small>发现景点与已收藏地点</small><span aria-hidden="true">→</span></button>
     <section class="my-trips">
-      <PlannerTripList :trips="list" :loading="loading" :error="error" :account-id="user?.id || 0" @open="id => router.push(`/trips/${id}`)" @create="panel='menu'" @deleted="load" @refresh="load" />
+      <PlannerTripList :trips="list" :loading="loading" :error="tripListError" :account-id="user?.id || 0"
+        :has-more="!!tripsCursor" :loading-more="loadingTripPage" :page-error="tripPageError"
+        @open="id => router.push(`/trips/${id}`)" @deleted="tripDeleted" @refresh="load" @load-more="loadMoreTrips" />
     </section>
     <button class="floating-plus" aria-label="创建行程" @click="panel='menu'">＋</button>
   </template>
@@ -336,7 +363,18 @@ async function addDay(){if(screen.value==='draft'){trip.value.days.push({id:Date
       <textarea v-model="input" aria-label="分享链接或正文" aria-describedby="import-help" placeholder="在这里长按粘贴链接或正文" rows="5"></textarea>
       <p v-if="error" class="import-error" role="alert">{{error}}</p>
       <div class="import-actions"><button type="button" class="black" :disabled="busy || readingClipboard" @click="pasteAndParse">{{busy || readingClipboard ? '正在识别…' : input.trim() ? '识别内容' : '粘贴并识别'}}</button></div>
-      <template v-if="preview"><p v-if="preview.source_type==='wikivoyage'">来源：<a :href="preview.source_url" target="_blank" rel="noopener noreferrer">中文维基导游</a> · <a :href="preview.license_url" target="_blank" rel="noopener noreferrer">使用许可</a></p><label>保存到<select v-model="target"><option value="new">新建行程</option><option v-for="t in list" :key="t.id" :value="String(t.id)">{{t.title}}</option></select></label><h3>即将添加到：{{target==='new'?'新行程':list.find(t=>String(t.id)===target)?.title}}</h3><p v-if="target!=='new' && preview.days?.length">识别出的日程会追加在已有行程的最后。</p><div v-for="(d,index) in preview.days" :key="index" class="import-day"><b>第 {{d.day_number}} 天</b><p>{{d.items.map(i=>i.name).join(' → ')}}</p></div><div v-if="preview.unscheduled?.length" class="import-day"><b>待安排</b><p>{{preview.unscheduled.map(i=>i.name).join('、')}}</p></div><button class="black" :disabled="busy" @click="confirmImport">确认保存</button></template>
+      <template v-if="preview">
+        <p v-if="preview.source_type==='wikivoyage'">来源：<a :href="preview.source_url" target="_blank" rel="noopener noreferrer">中文维基导游</a> · <a :href="preview.license_url" target="_blank" rel="noopener noreferrer">使用许可</a></p>
+        <label>保存到<select v-model="target"><option value="new">新建行程</option><option v-for="t in list" :key="t.id" :value="String(t.id)">{{t.title}}</option></select></label>
+        <p v-if="tripPageError || tripListError" class="import-error" role="alert">{{tripPageError || tripListError}}</p>
+        <button v-if="tripListError" type="button" class="outline" :disabled="loading || busy" @click="load">重新加载行程</button>
+        <button v-if="tripsCursor" type="button" class="outline" :disabled="loadingTripPage || busy" @click="loadMoreTrips">{{loadingTripPage ? '正在加载行程…' : '加载更多账号行程'}}</button>
+        <h3>即将添加到：{{target==='new'?'新行程':list.find(t=>String(t.id)===target)?.title}}</h3>
+        <p v-if="target!=='new' && preview.days?.length">识别出的日程会追加在已有行程的最后。</p>
+        <div v-for="(d,index) in preview.days" :key="index" class="import-day"><b>第 {{d.day_number}} 天</b><p>{{d.items.map(i=>i.name).join(' → ')}}</p></div>
+        <div v-if="preview.unscheduled?.length" class="import-day"><b>待安排</b><p>{{preview.unscheduled.map(i=>i.name).join('、')}}</p></div>
+        <button class="black" :disabled="busy" @click="confirmImport">确认保存</button>
+      </template>
     </div>
     <div v-else-if="panel==='item'" class="sheet"><div class="sheet-head"><h2>{{editItem?'编辑地点':'添加地点'}}</h2><button @click="closePanel">×</button></div><label>地点名称<input v-model="form.name" maxlength="160"></label><p v-if="selectedLocation && form.name.trim() === selectedLocation.name && Number.isFinite(selectedLocation.lng) && Number.isFinite(selectedLocation.lat)" role="status">已定位：{{ selectedLocation.address || selectedLocation.name }}</p><PlannerPlaceLookup :name="form.name" :city="trip.destination || ''" @select="selectLocation" /><label>时间<input v-model="form.start_time" type="time"></label><label>备注<textarea v-model="form.note" rows="5" maxlength="4000" placeholder="添加备注"></textarea></label><button class="black" :disabled="busy" @click="saveItem">保存</button><button v-if="editItem" class="delete" :disabled="busy" @click="deleteItem">删除地点</button></div>
     <div v-else-if="panel==='title'" class="sheet"><div class="sheet-head"><h2>编辑行程</h2><button @click="closePanel">×</button></div><label>行程名称<input v-model="titleForm.title" maxlength="100"></label><label v-if="screen==='draft'">出发日期<input v-model="titleForm.start_date" type="date"></label><button class="black" :disabled="busy" @click="saveTitle">保存</button></div>
