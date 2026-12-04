@@ -57,6 +57,15 @@ def test_target_requires_reviewed_digest_and_exact_identifiers(field, replacemen
         edge.parse_target(json.dumps({**spec, field: replacement}))
 
 
+@pytest.mark.parametrize('digest', [edge.DEDICATED_NORMAL, edge.DEDICATED_RATE_LIMITED])
+def test_dedicated_configs_require_exact_network_and_address(digest):
+    spec = {**target(), 'config_sha256': digest, 'network': 'travel-edge', 'ip': '172.31.240.2'}
+    assert edge.parse_target(json.dumps(spec)) == spec
+    for field, value in [('network', 'other-bridge'), ('ip', '172.31.240.3')]:
+        with pytest.raises(ValueError, match='reviewed edge network'):
+            edge.parse_target(json.dumps({**spec, field: value}))
+
+
 @pytest.mark.parametrize('drift', ('name', 'network', 'direct_key', 'volume', 'writable', 'privileged', 'missing_static'))
 def test_distinct_or_overprivileged_containers_are_refused(drift):
     spec = target()

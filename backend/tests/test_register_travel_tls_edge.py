@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from tools import register_travel_tls_edge as register
+from tools import switch_travel_https_mode as switch
 
 
 def pinned(mode='maintenance'):
@@ -14,7 +15,15 @@ def pinned(mode='maintenance'):
             'config_sha256': register.EDGE_CONFIGS[mode]}
 
 
-@pytest.mark.parametrize('old, target', [('maintenance', 'normal'), ('normal', 'maintenance')])
+def test_added_registration_mode_does_not_expand_frozen_cutover_modes():
+    assert set(switch.MODES) == {'maintenance', 'normal'}
+
+
+@pytest.mark.parametrize('old, target', [
+    ('maintenance', 'normal'), ('normal', 'maintenance'),
+    ('normal', 'normal-rate-limited'), ('normal-rate-limited', 'normal'),
+    ('normal-rate-limited', 'maintenance'), ('maintenance', 'normal-rate-limited'),
+])
 def test_replaces_only_id_and_configuration(old, target):
     previous = pinned(old)
     raw = json.dumps(previous).encode('ascii')

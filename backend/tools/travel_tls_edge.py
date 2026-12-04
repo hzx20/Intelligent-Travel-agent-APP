@@ -33,10 +33,12 @@ TARGET_STORE = '/etc/nginx/travel-tls'
 TARGET_STATIC = '/usr/share/nginx/html/travel'
 STATIC = '/opt/continew/web/travel'
 DEDICATED_NORMAL = 'daf22f110166808d8b5f5f9d9241b1acd90e5dec002dc3d239606b1296347cef'
+DEDICATED_RATE_LIMITED = 'a9d03de81bdff0e65027ce4c25d7f527dd9e87a939e0da34f0bdbef5dac63184'
 REVIEWED_CONFIG = {
     '222493b507c7737477061e944ec019d3b99f8b5d0c404d6e7d681790d50f5601': 'normal',
     'e2ba23f487a2ede868983373fc3af0d60652c7b6ab4b1da4bc2d945240288e1e': 'maintenance',
     DEDICATED_NORMAL: 'normal',
+    DEDICATED_RATE_LIMITED: 'normal',
 }
 DOCKER = '/usr/bin/docker'
 NGINX = '/usr/sbin/nginx'
@@ -71,7 +73,7 @@ def parse_target(raw):
     require(str(ip)==spec['ip'] and any(ip in ipaddress.IPv4Network(n) for n in ('172.16.0.0/12','10.0.0.0/8','192.168.0.0/16')),
             'Edge address must be an exact private IPv4')
     require(spec['config_sha256'] in REVIEWED_CONFIG,'Unexpected edge configuration')
-    if spec['config_sha256'] == DEDICATED_NORMAL:
+    if spec['config_sha256'] in (DEDICATED_NORMAL, DEDICATED_RATE_LIMITED):
         require((spec['network'], spec['ip']) == ('travel-edge', '172.31.240.2'),
                 'Dedicated configuration requires its reviewed edge network and address')
     return spec

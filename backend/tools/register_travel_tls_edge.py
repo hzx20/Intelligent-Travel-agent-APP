@@ -20,6 +20,7 @@ else:
 EDGE_CONFIGS = {
     'maintenance': 'e2ba23f487a2ede868983373fc3af0d60652c7b6ab4b1da4bc2d945240288e1e',
     'normal': edge.DEDICATED_NORMAL,
+    'normal-rate-limited': edge.DEDICATED_RATE_LIMITED,
 }
 RENEWAL = 'travel-ip-renew.service'
 TIMER = 'travel-ip-renew.timer'
