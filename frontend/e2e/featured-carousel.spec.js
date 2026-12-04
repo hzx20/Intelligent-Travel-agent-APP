@@ -19,6 +19,19 @@ async function swipeTouch(page, fromX, toX, y) {
   await cdp.detach()
 }
 
+async function expectCardAtStart(carousel, index) {
+  const strip = carousel.locator('.featured-strip')
+  const card = strip.locator('.mini-card').nth(index)
+  await expect.poll(async () => {
+    const [stripBounds, cardBounds] = await Promise.all([strip.boundingBox(), card.boundingBox()])
+    return Math.abs(cardBounds.x - stripBounds.x)
+  }).toBeLessThan(2)
+  if (index > 0) {
+    const offset = await strip.locator('.track').evaluate(element => new DOMMatrixReadOnly(getComputedStyle(element).transform).m41)
+    expect(offset).toBeLessThan(-1)
+  }
+}
+
 test.beforeEach(async ({ page }) => {
   await page.route('**/*', route => new URL(route.request().url()).origin === 'http://127.0.0.1:5264' ? route.continue() : route.abort())
   await page.goto(HOME)
@@ -34,6 +47,7 @@ test('320px 鼠标逐张拖动并打开末端按钮', async ({ page }, testInfo)
   for (let i = 2; i <= 5; i++) {
     await dragMouse(page, bounds.x + bounds.width * 0.8, bounds.x + bounds.width * 0.2, bounds.y + 120)
     await expect(carousel.getByText(`${i} / 5`, { exact: true })).toBeVisible()
+    await expectCardAtStart(carousel, i - 1)
   }
   const button = carousel.getByRole('button', { name: /查看\s*全部/ })
   await expect(button).toBeVisible()
@@ -67,6 +81,7 @@ test('移动端触摸滑动并从分类详情返回', async ({ page }, testInfo)
   for (let i = 2; i <= 5; i++) {
     await swipeTouch(page, bounds.x + bounds.width * 0.8, bounds.x + bounds.width * 0.2, bounds.y + 120)
     await expect(carousel.getByText(`${i} / 5`, { exact: true })).toBeVisible()
+    await expectCardAtStart(carousel, i - 1)
   }
   await carousel.getByRole('button', { name: /查看\s*全部/ }).click()
   await page.getByRole('button', { name: /小众秘境/ }).click()
@@ -78,6 +93,7 @@ test('移动端触摸滑动并从分类详情返回', async ({ page }, testInfo)
   await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
   await page.getByRole('button', { name: '返回', exact: true }).click()
   await expect(carousel.getByText('5 / 5', { exact: true })).toBeVisible()
+  await expectCardAtStart(carousel, 4)
   await expect(listing).toBeVisible()
   await expect(page.getByRole('button', { name: /小众秘境/ })).toHaveAttribute('aria-pressed', 'true')
 })

@@ -9,7 +9,6 @@ const props = defineProps({
 const emit = defineEmits(['update:activeId', 'select', 'view-all'])
 
 const viewport = ref(null)
-const firstCard = ref(null)
 const step = ref(0)
 const offset = ref(0)
 const dragging = ref(false)
@@ -21,7 +20,7 @@ let suppressTimer
 let resizeObserver
 
 function measure() {
-  const card = firstCard.value?.[0] || firstCard.value
+  const card = viewport.value?.querySelector('.mini-card')
   if (card) step.value = card.getBoundingClientRect().width + 12
 }
 
@@ -118,7 +117,6 @@ onBeforeUnmount(() => {
         <button
           v-for="(card, cardIndex) in cards"
           :key="card.id"
-          :ref="cardIndex === 0 ? 'firstCard' : undefined"
           class="mini-card"
           :tabindex="cardIndex === index ? 0 : -1"
           :aria-hidden="cardIndex !== index"
