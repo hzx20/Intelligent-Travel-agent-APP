@@ -3,6 +3,8 @@ import { ref, watch } from 'vue'
 import { api } from '../api'
 import { guestTrips, isGuestTripId } from '../store/guestTrips'
 import { tripDateSummary } from '../utils/tripDates'
+import FeaturedCover from './FeaturedCover.vue'
+import FeaturedCoverCredit from './FeaturedCoverCredit.vue'
 
 const props = defineProps({
   trips: { type: Array, required: true },
@@ -13,12 +15,19 @@ const props = defineProps({
   hasMore: Boolean,
   loadingMore: Boolean,
   pageError: String,
+  coverCredits: { type: Object, default: () => ({}) },
 })
 const emit = defineEmits(['open', 'deleted', 'refresh', 'load-more'])
 const revealed = ref(null), deleting = ref(null), message = ref('')
 const statusLabels = { planning: '规划中', upcoming: '即将出发', completed: '行程已结束' }
 
 const local = trip => isGuestTripId(String(trip.id))
+// Bundled curated images require their catalogue attribution. If the catalogue
+// is unavailable, show the same neutral placeholder while keeping the trip usable.
+function displayCover(trip) {
+  const url = trip.cover_url || trip.cover || ''
+  return url.startsWith('/featured-covers/') && !props.coverCredits[url] ? '' : url
+}
 const canDelete = trip => local(trip) || (props.accountId > 0 && trip.can_delete === true)
 const dayCount = trip => trip.day_count ?? trip.days.length
 const placeCount = trip => trip.place_count ?? (trip.days.reduce((n, day) => n + day.items.length, 0) + (trip.places || []).length)
@@ -52,10 +61,7 @@ watch(() => props.accountId, () => { revealed.value = null; message.value = '' }
   <section v-if="displayOnly" class="my-trips" aria-label="我的行程">
     <div class="section-head"><h2>我的行程</h2></div>
     <div v-if="!trips.length && !loading && !error && !hasMore" class="empty">
-      <div class="travel-art" aria-hidden="true">
-        <div class="folded-map"><i></i><i></i><i></i></div>
-        <div class="route-line"></div><span class="map-pin"></span><span class="flight">✈</span>
-      </div>
+      <div class="empty-icon" aria-hidden="true">◇</div>
       <p>暂无行程</p>
     </div>
     <article v-for="trip in trips" :key="trip.id" class="swipe-row">
@@ -66,18 +72,16 @@ watch(() => props.accountId, () => { revealed.value = null; message.value = '' }
             <span>{{ tripDateSummary(trip) }} · {{ dayCount(trip) }} 天</span>
             <span>{{ placeCount(trip) }} 个地点</span>
           </span>
-          <img v-if="trip.cover_url || trip.cover" :src="trip.cover_url || trip.cover" alt="" draggable="false">
+          <FeaturedCover v-if="trip.cover_url || trip.cover" :src="displayCover(trip)" />
         </div>
       </div>
+      <FeaturedCoverCredit v-if="coverCredits[trip.cover_url || trip.cover]" class="trip-cover-credit" :credit="coverCredits[trip.cover_url || trip.cover]" />
     </article>
   </section>
   <section v-else class="my-trips" aria-label="我的行程" @keydown.esc="revealed = null">
     <div class="section-head"><h2>我的行程</h2></div>
     <div v-if="!trips.length && !loading && !error && !hasMore" class="empty">
-      <div class="travel-art" aria-hidden="true">
-        <div class="folded-map"><i></i><i></i><i></i></div>
-        <div class="route-line"></div><span class="map-pin"></span><span class="flight">✈</span>
-      </div>
+      <div class="empty-icon" aria-hidden="true">◇</div>
       <p>暂无行程</p>
     </div>
     <div v-for="trip in trips" :key="trip.id" class="swipe-row">
@@ -88,7 +92,7 @@ watch(() => props.accountId, () => { revealed.value = null; message.value = '' }
             <span>{{ tripDateSummary(trip) }} · {{ dayCount(trip) }} 天</span>
             <span>{{ placeCount(trip) }} 个地点</span>
           </span>
-          <img v-if="trip.cover_url || trip.cover" :src="trip.cover_url || trip.cover" alt="" draggable="false">
+          <FeaturedCover v-if="trip.cover_url || trip.cover" :src="displayCover(trip)" />
         </button>
         <button v-if="canDelete(trip)" type="button" class="actions" :aria-label="`${trip.title}的更多操作`"
                 :aria-expanded="revealed === trip.id" :disabled="deleting !== null"
@@ -98,6 +102,7 @@ watch(() => props.accountId, () => { revealed.value = null; message.value = '' }
           {{ deleting === trip.id ? '删除中…' : '删除行程' }}
         </button>
       </div>
+      <FeaturedCoverCredit v-if="coverCredits[trip.cover_url || trip.cover]" class="trip-cover-credit" :credit="coverCredits[trip.cover_url || trip.cover]" />
     </div>
     <p v-if="error" class="delete-error" role="alert">{{ error }}
       <button type="button" @click="emit('refresh')">重新加载行程</button>
@@ -118,13 +123,7 @@ watch(() => props.accountId, () => { revealed.value = null; message.value = '' }
 .section-head h2 { font-size: 24px; margin: 0; }
 .empty { text-align: center; padding: 15px 0 38px; }
 .empty p { margin: 14px 0 17px; font-size: 14px; color: #585858; }
-.travel-art { position: relative; width: 126px; height: 80px; margin: 0 auto; }
-.folded-map { position: absolute; inset: 25px 16px 5px 10px; display: flex; transform: rotate(-8deg) skewX(-10deg); filter: drop-shadow(0 4px 2px #23394316); }
-.folded-map i { width: 34%; border: 1px solid #99b7b4; background: linear-gradient(140deg, transparent 38%, #fff9d8 39% 45%, transparent 46%), linear-gradient(31deg, #a7cfc5 42%, #cae5da 43%); transform: skewY(-10deg); }
-.folded-map i:nth-child(2) { transform: skewY(10deg); background-color: #d6e5c7; filter: brightness(.94); }
-.route-line { position: absolute; top: 37px; left: 39px; width: 42px; height: 20px; border: 2px dashed #657d80; border-top: 0; border-radius: 0 0 60% 55%; transform: rotate(-12deg); }
-.map-pin { position: absolute; width: 22px; height: 22px; top: 18px; left: 34px; border: 6px solid #dd7355; background: #fff7e5; border-radius: 50% 50% 50% 2px; transform: rotate(-45deg); }
-.flight { position: absolute; top: 0; right: 10px; transform: rotate(-25deg); color: #526a78; font-size: 31px; }
+.empty-icon{display:grid;place-items:center;width:48px;height:48px;margin:auto;border:1px solid var(--border,#d9dfec);border-radius:var(--radius,12px);background:var(--surface-inset,#f6f7fc);color:var(--primary,#4938b1);font-size:25px}
 .swipe-row { position: relative; overflow: hidden; isolation: isolate; border-radius: 20px; margin-bottom: 12px; }
 .row-face { position: relative; background: #e4eff7; border-radius: inherit; }
 .personal-card { display: flex; width: 100%; min-height: 124px; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 47px 18px 19px; background: transparent; border: 0; color: #18242b; text-align: left; }
@@ -133,10 +132,24 @@ watch(() => props.accountId, () => { revealed.value = null; message.value = '' }
 .card-copy strong { font-size: 19px; line-height: 1.35; margin: 5px 0 3px; overflow-wrap: anywhere; }
 .card-copy > span { color: #536a79; font-size: 13px; }
 .personal-card img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; }
+.personal-card :deep(.featured-cover){flex:none;width:64px;height:64px;aspect-ratio:auto;border-radius:var(--control-radius,10px)}
+.trip-cover-credit{padding:0 16px 12px;background:var(--surface,#fff)}
 .actions { position: absolute; top: 4px; right: 2px; width: 44px; height: 44px; border: 0; background: transparent; color: #526570; letter-spacing: 1px; }
 .remove { position: absolute; top: 42px; right: 10px; padding: 11px 16px; border: 0; border-radius: 10px; background: white; color: #a52f38; font-weight: 700; box-shadow: 0 4px 16px #0002; }
 .delete-error { color: #922831; line-height: 1.6; }
 .delete-error button { color: inherit; border: 0; background: transparent; text-decoration: underline; }
 .next-page { display: block; min-height: 44px; margin: 16px auto; padding: 8px 18px; border: 1px solid #d3dfe7; border-radius: 22px; background: #fff; color: #334d5e; }
 button:focus-visible { outline: 3px solid #24789d; outline-offset: -4px; }
+.section-head h2{color:var(--text,#19263d)}
+.swipe-row{border:1px solid var(--border,#d9dfec);border-radius:var(--radius,12px)}
+.row-face{background:var(--surface,#fff)}
+.personal-card{color:var(--text,#19263d)}
+.card-copy small{background:var(--primary-soft,#eae7ff);color:var(--primary,#4938b1);border-radius:6px}
+.card-copy>span,.empty p{color:var(--muted,#4e5d75)}
+.actions{color:var(--muted,#4e5d75)}
+.remove{background:var(--danger-soft,#fff1ef);color:var(--danger,#a33f2a);min-height:44px}
+.delete-error { color: var(--danger,#a33f2a); }
+.delete-error button { min-height: 44px; }
+.next-page{border-color:var(--border,#d9dfec);border-radius:var(--control-radius,10px);background:var(--surface,#fff);color:var(--primary,#4938b1)}
+button:focus-visible{outline:3px solid var(--focus,#4938b1);outline-offset:-3px}
 </style>

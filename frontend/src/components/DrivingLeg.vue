@@ -23,4 +23,8 @@ defineEmits(['retry'])
 .drive-leg svg{width:19px;height:19px;flex:none;color:#516774}
 .drive-leg>div{min-width:0;overflow-wrap:anywhere}.places{display:block;font-size:12px;color:#586975;margin-bottom:2px}
 .divider{padding:0 .55em;color:#8a99a2}.drive-leg button{border:0;margin-left:auto;min-height:32px;background:none;color:#215282;font:inherit;text-decoration:underline}
+.drive-leg { border-radius: var(--radius,12px); background: var(--surface-inset,#f6f7fc); color: var(--text,#19263d); }
+.drive-leg svg,.places { color: var(--muted,#4e5d75); }
+.drive-leg button { min-height: 44px; color: var(--primary,#4938b1); }
+.drive-leg button:focus-visible { outline: 3px solid var(--focus,#4938b1); outline-offset: 2px; }
 </style>

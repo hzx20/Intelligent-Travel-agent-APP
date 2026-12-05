@@ -1,5 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import FeaturedCover from './FeaturedCover.vue'
+import FeaturedCoverCredit from './FeaturedCoverCredit.vue'
 
 const props = defineProps({
   cards: { type: Array, default: () => [] },
@@ -14,6 +16,7 @@ const offset = ref(0)
 const dragging = ref(false)
 const index = computed(() => Math.max(0, props.cards.findIndex(card => card.id === props.activeId)))
 const atEnd = computed(() => props.cards.length > 0 && index.value === props.cards.length - 1)
+const activeCard = computed(() => props.cards[index.value])
 let gesture = null
 let suppressClick = false
 let suppressTimer
@@ -35,7 +38,6 @@ function onPointerDown(event) {
   // A new press is a new interaction, even if it follows a drag immediately.
   suppressClick = false
   clearTimeout(suppressTimer)
-  if (event.target.closest('.view-all')) return
   gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, direction: '' }
   window.addEventListener('pointermove', onPointerMove, { passive: false })
   window.addEventListener('pointerup', onPointerUp)
@@ -84,13 +86,14 @@ function finishGesture(event, cancelled = false) {
 function onPointerUp(event) { finishGesture(event) }
 function onPointerCancel(event) { finishGesture(event, true) }
 function onClickCapture(event) {
-  if (!suppressClick) return
+  if (!suppressClick || event.detail === 0) return
   suppressClick = false
   event.preventDefault()
   event.stopPropagation()
 }
 function onKeydown(event) {
   if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+  if (event.target.closest('a, .view-all')) return
   event.preventDefault()
   const moveFocus = event.target.classList.contains('mini-card')
   goTo(index.value + (event.key === 'ArrowRight' ? 1 : -1))
@@ -112,45 +115,94 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="carousel" aria-label="精选推荐" @keydown="onKeydown">
+    <div class="carousel-heading">
+      <h2>精选行程</h2>
+      <button v-if="cards.length" type="button" class="view-all" :aria-expanded="expanded"
+        aria-controls="featured-recommendations" @click="emit('view-all')">查看全部 <span aria-hidden="true">↓</span></button>
+    </div>
     <div ref="viewport" class="featured-strip" @pointerdown="onPointerDown" @click.capture="onClickCapture">
       <div class="track" :class="{ dragging }" :style="{ transform: `translate3d(${-(index * step) + offset}px, 0, 0)` }">
         <button
           v-for="(card, cardIndex) in cards"
           :key="card.id"
+          type="button"
           class="mini-card"
           :tabindex="cardIndex === index ? 0 : -1"
           :aria-hidden="cardIndex !== index"
+          :inert="cardIndex !== index"
           :data-featured-id="card.id"
           @click="emit('select', card)"
         >
-          <b>{{ card.title }}</b>
-          <img v-if="card.cover_url || card.cover" :src="card.cover_url || card.cover" alt="" draggable="false">
-          <span v-else class="cover-placeholder" aria-hidden="true">✦</span>
-          <small>{{ card.day_count }} 天 · {{ card.place_count }} 个地点</small>
+          <FeaturedCover :src="card.cover_url || card.cover" :eager="cardIndex === index" />
+          <span class="card-copy">
+            <span v-if="card.recommendation_category" class="category">{{ card.recommendation_category }}</span>
+            <b>{{ card.title }}</b>
+            <small>{{ card.day_count }} 天 {{ Math.max(0, card.day_count - 1) }} 晚 · {{ card.place_count }} 个地点</small>
+            <span class="card-arrow" aria-hidden="true">›</span>
+          </span>
         </button>
-        <button v-if="cards.length" class="view-all" :tabindex="atEnd ? 0 : -1" :aria-hidden="!atEnd" :aria-expanded="expanded" aria-controls="featured-recommendations" @click="emit('view-all')">查看<br>全部</button>
       </div>
     </div>
-    <div v-if="cards.length > 1" class="carousel-controls" aria-label="推荐卡片切换">
-      <button type="button" :disabled="index === 0" aria-label="上一张推荐" @click="goTo(index - 1)">‹</button>
-      <span aria-live="polite">{{ index + 1 }} / {{ cards.length }}</span>
-      <button type="button" :disabled="atEnd" aria-label="下一张推荐" @click="goTo(index + 1)">›</button>
+    <div class="carousel-footer">
+      <span v-if="cards.length > 1" class="position" aria-live="polite">{{ index + 1 }} / {{ cards.length }}</span>
+      <FeaturedCoverCredit :credit="activeCard?.cover_credit" />
+      <div v-if="cards.length > 1" class="carousel-controls" role="group" aria-label="推荐卡片切换">
+        <button type="button" :disabled="index === 0" aria-label="上一张推荐" @click="goTo(index - 1)">‹</button>
+        <button type="button" :disabled="atEnd" aria-label="下一张推荐" @click="goTo(index + 1)">›</button>
+      </div>
     </div>
   </section>
 </template>
 
 <style scoped>
-.featured-strip { overflow: hidden; touch-action: pan-y pinch-zoom; user-select: none; cursor: grab; }
-.track { display: flex; align-items: center; gap: 12px; transition: transform 260ms ease; will-change: transform; }
-.track.dragging { transition: none; cursor: grabbing; }
-.mini-card { flex: 0 0 min(235px, calc(100% - 72px)); box-sizing: border-box; min-width: 0; min-height: 240px; border: 0; border-radius: 24px; background: #f6f6f6; text-align: left; padding: 22px; display: flex; flex-direction: column; align-items: flex-start; gap: 15px; }
-.mini-card b { font-size: 18px; line-height: 1.4; min-height: 50px; }
-.mini-card img, .cover-placeholder { width: 100px; height: 76px; object-fit: cover; border-radius: 14px; }
-.cover-placeholder { display: grid; place-items: center; background: #dcebf5; color: #81b0c7; font-size: 38px; }
-.mini-card small { color: #777; font-weight: 650; font-size: 13px; }
-.view-all { flex: 0 0 60px; width: 60px; height: 60px; border: 1px solid #e4e4e4; border-radius: 50%; background: white; color: #555; line-height: 1.2; font-weight: 650; }
-.carousel-controls { display: flex; align-items: center; justify-content: center; gap: 12px; color: #777; font-size: 13px; margin-top: 8px; }
-.carousel-controls button { border: 0; background: transparent; padding: 2px 10px; font-size: 24px; line-height: 1; }
-.carousel-controls button:disabled { color: #bbb; }
-@media (prefers-reduced-motion: reduce) { .track { transition: none; } }
+.carousel-heading, .carousel-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.carousel-heading { justify-content: space-between; margin-bottom: 8px; }
+.carousel-heading h2 { font-size: 1.25rem; line-height: 1.25; }
+.view-all { min-height: 44px; padding-inline: 8px; border: 0; background: transparent; color: var(--primary); font-weight: 650; }
+.featured-strip { overflow: hidden; border-radius: var(--radius); touch-action: pan-y pinch-zoom; user-select: none; }
+.track { display: flex; gap: 12px; transition: transform 180ms ease-out; }
+.track.dragging { transition: none; }
+.mini-card {
+  flex: 0 0 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  transition: border-color 150ms, background-color 150ms;
+}
+.mini-card:hover { border-color: var(--primary); }
+.mini-card:active { background: var(--primary-soft); }
+.mini-card:focus-visible { outline-offset: -4px; }
+.card-copy {
+  position: relative;
+  flex: 1;
+  display: grid;
+  width: 100%;
+  gap: 4px;
+  border-inline-start: 3px solid var(--primary);
+  padding: 12px 36px 14px 13px;
+  overflow-wrap: anywhere;
+}
+.category { color: var(--primary); font-size: .8125rem; font-weight: 650; }
+.mini-card b { font-size: 1.125rem; line-height: 1.35; }
+.mini-card small, .position { color: var(--muted); font-variant-numeric: tabular-nums; font-size: .875rem; }
+.card-arrow { position: absolute; inset-inline-end: 15px; bottom: 12px; color: var(--primary); font-size: 1.375rem; line-height: 1; }
+.carousel-footer { min-height: 44px; margin-top: 8px; }
+.carousel-footer .cover-credit { flex: 1 1 120px; }
+.carousel-controls { display: flex; gap: 4px; margin-inline-start: auto; }
+.carousel-controls button {
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background: var(--surface);
+  font-size: 1.375rem;
+  line-height: 1;
+}
+.carousel-controls button:hover:not(:disabled) { background: var(--primary-soft); }
+.carousel-controls button:disabled { color: var(--muted); background: var(--surface-inset); opacity: .66; }
 </style>

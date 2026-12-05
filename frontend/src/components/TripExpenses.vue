@@ -129,4 +129,18 @@ async function remove(item) {
   </section>
 </template>
 <style scoped>.expenses{border-top:1px solid #e8eee9;padding:24px}.eyebrow{font-size:10px;letter-spacing:.14em;color:#789487;font-weight:700}.expenses h2{font-size:19px;margin:6px 0}.intro{font-size:12px;color:#819389;line-height:1.6;margin:7px 0 12px}.totals{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.totals span{background:#e9f3eb;color:#386b4e;padding:8px 12px;border-radius:8px;font-size:12px}.expense-form{background:#f6f9f6;border-radius:10px;padding:14px}.expense-form fieldset{border:0;padding:0;margin:0;min-width:0}.fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.expense-form label{display:grid;gap:5px;font-size:12px;font-weight:bold;color:#526d5e}.expense-form input,.expense-form select{min-width:0;width:100%;border:1px solid #dbe5de;border-radius:7px;padding:8px;background:white;color:#31483a;font:inherit;font-weight:normal}.note{margin-top:10px}.actions{display:flex;align-items:center;gap:10px;margin-top:12px}.primary{border:0;border-radius:7px;background:#1a6e50;color:white;font-weight:700;padding:9px 15px}.plain,.entry-actions button{border:0;background:none;color:#1a6e50;font-size:12px}.error{color:#a33;margin-top:8px;font-size:12px}.entries{list-style:none;margin-top:15px}.entries li{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #edf1ed;padding:11px 0;font-size:12px}.entries small{display:block;color:#84968a;margin-top:5px;white-space:pre-wrap;overflow-wrap:anywhere}.entry-actions{display:flex;gap:7px;white-space:nowrap}button:disabled{opacity:.5}@media(max-width:760px){.expenses{padding:20px 16px}.fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.expenses { border-color: var(--border,#d9dfec); color: var(--text,#19263d); }
+.eyebrow { color: var(--primary,#4938b1); }
+.intro,.entries small { color: var(--muted,#4e5d75); }
+.totals span { background: var(--primary-soft,#eae7ff); color: var(--primary,#4938b1); }
+.expense-form { border: 1px solid var(--border,#d9dfec); background: var(--surface-inset,#f6f7fc); border-radius: var(--radius,12px); }
+.expense-form label { color: var(--text,#19263d); }
+.expense-form input,.expense-form select { min-height: 44px; border-color: var(--border,#d9dfec); border-radius: var(--control-radius,10px); background: var(--surface,#fff); color: var(--text,#19263d); font-size: 16px; }
+.primary { min-height: 44px; border-radius: var(--control-radius,10px); background: var(--primary,#4938b1); color: var(--primary-ink,#fff); }
+.plain,.entry-actions button { min-height: 44px; color: var(--primary,#4938b1); }
+.error { color: var(--danger,#a33f2a); }
+.entries li { border-color: var(--border,#d9dfec); }
+:is(button,input,select):focus-visible { outline: 3px solid var(--focus,#4938b1); outline-offset: 2px; }
+@media(max-width:340px){.fields{grid-template-columns:1fr}
+.entries li { flex-wrap: wrap; }}
 </style>

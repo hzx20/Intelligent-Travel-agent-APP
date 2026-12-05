@@ -30,7 +30,7 @@ function goPage(n){if(n<1||n>pages.value||n===page.value)return;return commit({.
 </script>
 
 <template>
-  <div class="wrap">
+  <main class="explore-page">
     <header class="explore-header"><router-link to="/">← 返回行程</router-link><h1>探索地点</h1><p>发现感兴趣的地方，收藏或加入行程。</p></header>
     <SpotFavorites />
     <section class="recommendations" aria-labelledby="recommendations-title">
@@ -39,12 +39,12 @@ function goPage(n){if(n<1||n>pages.value||n===page.value)return;return commit({.
       <p v-if="recommendations.state.loading" role="status">正在加载推荐…</p>
       <p v-if="recommendations.state.error" role="alert">推荐暂时无法加载：{{ recommendations.state.error }} <button @click="recommendations.retry">重试推荐</button></p>
       <p v-if="recommendations.state.loaded && !recommendations.state.loading && !recommendations.state.data.items.length">暂无推荐地点。</p>
-      <div v-if="recommendations.state.data.items.length" class="grid-3 recommendation-grid"><SpotCard v-for="s in recommendations.state.data.items.slice(0, 6)" :key="s.id" :spot="s" /></div>
+      <div v-if="recommendations.state.data.items.length" class="spot-grid recommendation-grid"><SpotCard v-for="s in recommendations.state.data.items.slice(0, 6)" :key="s.id" :spot="s" /></div>
     </section>
-    <section aria-labelledby="all-spots-title">
+    <section class="all-spots" aria-labelledby="all-spots-title">
     <h2 id="all-spots-title">全部地点</h2>
     <div class="filters">
-      <input v-model="keyword" aria-label="搜索景点" maxlength="200" class="finput" placeholder="🔍 搜索景点名 / 标签 / 区域，支持多关键词" @keyup.enter="search" />
+      <input v-model="keyword" aria-label="搜索景点" maxlength="200" class="finput" placeholder="搜索景点名、标签或区域" @keyup.enter="search" />
       <select v-model="city" aria-label="城市筛选" class="fsel" @change="search">
         <option v-for="c in CITIES" :key="c" :value="c">{{ c || '全部城市' }}</option>
       </select>
@@ -62,7 +62,7 @@ function goPage(n){if(n<1||n>pages.value||n===page.value)return;return commit({.
     <p v-if="source.error" class="empty list-error" role="alert">暂时无法更新：{{ source.error }} <span v-if="source.loaded">仍显示上次已加载的结果。</span><button :disabled="source.loading" @click="resource.retry">重试本次查询</button></p>
     <p v-if="source.loaded && !source.loading && !source.error && !items.length" class="empty">{{ total && page > pages ? '当前页已超出结果范围，请返回第一页。' : '没有符合条件的内容，试试其他关键词或城市。' }} <button v-if="total && page > pages" @click="goPage(1)">返回第一页</button></p>
 
-    <div v-if="items.length" class="grid-3">
+    <div v-if="items.length" class="spot-grid">
       <SpotCard v-for="s in items" :key="s.id" :spot="s" />
     </div>
 
@@ -75,27 +75,81 @@ function goPage(n){if(n<1||n>pages.value||n===page.value)return;return commit({.
       <button class="pg" :disabled="page >= pages" @click="page < pages && goPage(page + 1)">下一页 ›</button>
     </nav>
     </section>
-  </div>
+  </main>
 </template>
 
 <style scoped>
-.count{overflow-wrap:anywhere}.finput{max-width:100%}
-.list-error{padding:16px;text-align:left}.list-error button,.empty button{min-height:44px;border:1px solid var(--green-border);border-radius:8px;background:#fff;color:var(--green);padding:8px 12px;margin-left:8px}.applied-query{font-size:12px;color:#73847b;line-height:1.7;margin:8px 0 12px;overflow-wrap:anywhere}.filters{flex-wrap:wrap}.finput{min-width:0;flex-basis:200px}.fsel,.btn-search,.btn-write,.pager .pg{min-height:44px}.pager{flex-wrap:wrap}.acard:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #548b73;outline-offset:3px}.ai{min-width:0;overflow-wrap:anywhere}
-
-.explore-header { margin: 28px 0; }
-.explore-header a { color: var(--green); }
-.explore-header h1 { font-size: 26px; margin: 16px 0 4px; }
-.explore-header p, .section-note { color: #65736b; font-size: 13px; }
-.recommendations { margin: 28px 0 36px; }
-h2 { font-size: 20px; margin: 0 0 8px; }
-.recommendation-grid { margin-top: 14px; }
-.section-note button, .recommendations button { background: none; color: var(--green); border: 0; text-decoration: underline; cursor: pointer; }
-.filters { display: flex; gap: 10px; flex-wrap: wrap; }
-.finput {
-  flex: 1; min-width: 220px; border: 1.5px solid #bbb; border-radius: 10px;
-  padding: 10px 12px; font-size: 13.5px; background: #fff;
+.explore-page {
+  width: min(100% - clamp(32px, 8vw, 80px), 1160px);
+  margin: 0 auto;
+  padding-bottom: 48px;
+  color: var(--text);
 }
-.fsel { border: 1.5px solid #bbb; border-radius: 10px; padding: 10px; font-size: 13px; background: #fff; }
-.btn-search { background: var(--green); color: #fff; border: none; border-radius: 10px; padding: 10px 20px; }
-.count { font-size: 12px; color: #888; margin: 10px 0 12px; }
+.explore-header {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 12px 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+.explore-header a { display: inline-flex; align-items: center; min-height: 44px; color: var(--primary); font-weight: 700; }
+.explore-header h1 { font-size: clamp(1.75rem, 5vw, 2.25rem); line-height: 1.2; }
+.explore-header p, .section-note { color: var(--muted); line-height: 1.6; }
+h2 { margin-bottom: 8px; font-size: 1.25rem; }
+.recommendations { margin-bottom: 24px; }
+.recommendations .section-note { margin-bottom: 12px; }
+.all-spots { padding-top: 16px; border-top: 1px solid var(--border); }
+.filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(100px, auto) minmax(100px, auto) auto;
+  gap: 8px;
+}
+.finput, .fsel, button { min-height: 44px; border: 1px solid var(--border); border-radius: var(--control-radius); font: inherit; }
+.finput, .fsel {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 12px;
+  border-color: var(--field-border);
+  background: var(--surface);
+  color: var(--text);
+}
+.finput::placeholder { color: var(--muted); }
+.fsel { padding-inline: 8px; }
+button { padding: 7px 12px; background: var(--surface); color: var(--primary); font-weight: 700; }
+.btn-search { border-color: var(--primary); background: var(--primary); color: var(--primary-ink); white-space: nowrap; }
+.count, .loading { margin: 8px 0 12px; padding: 0; color: var(--muted); overflow-wrap: anywhere; text-align: start; }
+.empty, .recommendations p[role="alert"], .recommendations p[role="status"] {
+  margin-block: 12px;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: var(--surface-inset);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.list-error, .recommendations p[role="alert"] { background: var(--danger-soft); color: var(--danger); }
+.empty button, .recommendations button, .section-note button { margin-inline-start: 6px; }
+.spot-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+.pager { justify-content: flex-start; flex-wrap: wrap; gap: 6px; padding-top: 12px; border-top: 1px solid var(--border); }
+.pager .pg {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-color: var(--border);
+  border-radius: var(--control-radius);
+  background: var(--surface);
+  color: var(--primary);
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+}
+.pager .pg.on { border-color: var(--primary); background: var(--primary); color: var(--primary-ink); }
+.pager .pg.ellipsis { display: grid; min-width: 0; place-items: center; background: transparent; color: var(--muted); }
+button:disabled { opacity: .55; cursor: not-allowed; }
+:where(button, a, input, select):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 930px) { .spot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) {
+  .filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 6px; }
+  .finput { grid-column: 1 / -1; }
+  .spot-grid { grid-template-columns: 1fr; gap: 6px; }
+}
 </style>

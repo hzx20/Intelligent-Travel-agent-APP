@@ -1,26 +1,82 @@
-/* 全站主题：自然绿 + 米白（对齐原型设计语言） */
+/* 旅行规划界面的语义颜色与控件尺寸。 */
 :root {
-  --green: #1a6e50;
-  --green-soft: #e8f4ee;
-  --green-border: #cfe4da;
-  --bg: #f0efeb;
-  --card: #ffffff;
-  --text: #333333;
-  --text-sub: #777777;
-  --line: #e4e2da;
+  color-scheme: light dark;
+  --bg: #f0f3fb;
+  --surface: #fff;
+  --surface-inset: #f7f8fd;
+  --text: #19263d;
+  --muted: #4e5d75;
+  --primary: #4938b1;
+  --primary-ink: #fff;
+  --primary-soft: #eae7ff;
+  --border: #ced7e9;
+  --field-border: #8795b1;
+  --focus: #4938b1;
+  --route-point: #a33f2a;
+  --route-soft: #fff0ea;
+  --danger: #982c32;
+  --danger-soft: #fcecee;
+  --warning: #684408;
+  --warning-soft: #fff2d6;
+  --shadow: 0 12px 36px rgb(25 38 61 / 13%);
+  --scrim: rgb(16 24 39 / 58%);
   --radius: 12px;
+  --control-radius: 10px;
+  --green: var(--primary);
+  --green-soft: var(--primary-soft);
+  --green-border: var(--border);
+  --card: var(--surface);
+  --text-sub: var(--muted);
+  --line: var(--border);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101827;
+    --surface: #18243a;
+    --surface-inset: #202e48;
+    --text: #eef2ff;
+    --muted: #b2c0db;
+    --primary: #c2b6ff;
+    --primary-ink: #201550;
+    --primary-soft: #302658;
+    --border: #3d4c68;
+    --field-border: #8291b0;
+    --focus: #d4caff;
+    --route-point: #ffb6a2;
+    --route-soft: #452c30;
+    --danger: #ffb3ba;
+    --danger-soft: #49282e;
+    --warning: #ffe2a5;
+    --warning-soft: #382c19;
+    --shadow: 0 12px 36px rgb(0 0 0 / 32%);
+    --scrim: rgb(4 9 18 / 75%);
+  }
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
 body {
-  font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
   background: var(--bg);
   color: var(--text);
-  font-size: 14px;
+  font-size: 1rem;
+  line-height: 1.5;
 }
 a { color: inherit; text-decoration: none; }
-button { cursor: pointer; font-family: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
 img { display: block; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 
 /* 顶栏 */
 .nav {

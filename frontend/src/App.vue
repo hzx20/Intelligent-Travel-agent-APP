@@ -67,29 +67,34 @@ async function submit() {
 </template>
 
 <style scoped>
-.auth-warning { display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 5%;background:#fff6e5;color:#765d2f;font-size:13px; }
-.auth-warning button { border:0;background:none;color:#1a6e50;text-decoration:underline;cursor:pointer; }
-.auth-warning button:disabled { opacity:.5; }
+.auth-warning {
+  display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap;
+  padding: max(8px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 8px max(20px, env(safe-area-inset-left));
+  background: var(--warning-soft); color: var(--warning); font-size: .875rem;
+}
+.auth-warning button { min-height: 44px; border: 0; background: transparent; color: inherit; text-decoration: underline; }
+.auth-warning button:disabled { opacity: .65; }
 .auth-dialog { width: min(364px, calc(100% - 32px)); }
 .modal {
-  width: 100%; background: #fff; border-radius: 14px; padding: 22px;
+  width: 100%; background: var(--surface); border-radius: var(--radius); padding: 20px;
   display: flex; flex-direction: column; gap: 12px;
 }
-.tabs { display: flex; gap: 6px; margin-bottom: 4px; }
+.tabs { display: flex; gap: 6px; margin-bottom: 4px; border-bottom: 1px solid var(--border); }
 .tabs button {
-  flex: 1; text-align: center; padding: 8px 0; border-radius: 8px;
-  border: 0; background: #f2f1ed; color: #666; cursor: pointer; font-size: 13.5px;
+  flex: 1; min-height: 44px; text-align: center; padding: 8px 0;
+  border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--muted);
 }
-.tabs button.on { background: var(--green); color: #fff; }
-.close-login { border:0; background:none; color:#557568; padding:5px; }
+.tabs button.on { border-bottom-color: var(--primary); background: var(--primary-soft); color: var(--primary); font-weight: 650; }
+.close-login { min-height: 44px; border: 0; background: transparent; border-radius: var(--control-radius); color: var(--primary); }
+.tabs button:hover, .close-login:hover { background: var(--primary-soft); }
 .modal input {
-  border: 1.5px solid #ccc; border-radius: 10px; padding: 10px 12px; font-size: 13.5px;
+  min-width: 0; min-height: 44px; border: 1px solid var(--field-border);
+  border-radius: var(--control-radius); background: var(--surface-inset); padding: 8px 12px;
 }
-.modal input:focus { outline: none; border-color: var(--green); }
-.err { color: #c0392b; font-size: 12.5px; }
+.err { color: var(--danger); font-size: .875rem; }
 .btn-main {
-  background: var(--green); color: #fff; border: none;
-  border-radius: 10px; padding: 11px 0; font-size: 14.5px;
+  min-height: 44px; background: var(--primary); color: var(--primary-ink); border: 0;
+  border-radius: var(--control-radius); padding: 8px 12px; font-weight: 650;
 }
 .btn-main:disabled { opacity: .6; }
 </style>

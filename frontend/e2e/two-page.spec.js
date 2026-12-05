@@ -142,6 +142,25 @@ test('智能导入正文可预览、新建及追加到游客行程', async ({ pa
   await expect(page.getByText(/3 天 2 晚/).first()).toBeVisible()
 })
 
+test('智能导入保留中文维基导游来源、许可与待安排地点', async ({ page }) => {
+  const sourceUrl = 'https://zh.wikivoyage.org/w/index.php?oldid=123'
+  const licenseUrl = 'https://creativecommons.org/licenses/by-sa/4.0/'
+  await page.route('**/api/trips/note-import/preview', route => route.fulfill({
+    json: { title: '杭州', source_type: 'wikivoyage', source_url: sourceUrl, license_url: licenseUrl,
+      days: [], unscheduled: [{ name: '灵隐寺' }] },
+  }))
+  await page.goto(HOME)
+  await page.getByRole('button', { name: '创建行程' }).click()
+  await page.getByRole('button', { name: /智能导入/ }).click()
+  const sheet = page.getByRole('dialog', { name: '智能导入地点/行程' })
+  await sheet.getByLabel('分享链接或正文').fill('https://zh.wikivoyage.org/wiki/杭州')
+  await sheet.getByRole('button', { name: '识别内容' }).click()
+  await expect(sheet.getByRole('link', { name: '中文维基导游' })).toHaveAttribute('href', sourceUrl)
+  await expect(sheet.getByRole('link', { name: '使用许可' })).toHaveAttribute('href', licenseUrl)
+  await expect(sheet.getByText('待安排', { exact: true })).toBeVisible()
+  await expect(sheet.getByText('灵隐寺', { exact: true })).toBeVisible()
+})
+
 test('首页分页保留已有行程，导入可选择较早的账号行程', async ({ page, request }) => {
   const username = 'pages_' + randomUUID().replaceAll('-', '').slice(0, 16)
   const credentials = { username, password: PASSWORD }

@@ -8,6 +8,7 @@ const props = defineProps({
   trip: { type: Object, required: true },
   dayNumber: { type: Number, default: 0 },
   legsByDay: { type: Object, required: true },
+  routeSchematic: { type: Boolean, default: false },
   profileFor: { type: Function, default: item => item.profile || item },
 })
 const emit = defineEmits(['close', 'update:dayNumber', 'retry'])
@@ -65,7 +66,7 @@ onMounted(() => {
       </header>
       <section class="canvas" aria-label="驾车路线地图">
         <TripMap :items="points" :routes="routes" :connect-groups="groups" :day-numbers="days.map(day=>day.day_number)"
-          :selected-id="selected?.id ?? null" driving-only unavailable-message="地图暂不可用，仍可查看地点与路段信息。"
+          :selected-id="selected?.id ?? null" :route-schematic="routeSchematic" :route-days="days" :route-check-days="trip.days" driving-only unavailable-message="地图暂不可用，仍可查看地点与路段信息。"
           empty-message="所选行程暂无已定位的地点。" @select="chooseMarker" />
       </section>
       <div v-if="currentDay" class="map-footer">
@@ -117,4 +118,16 @@ nav button[aria-pressed=true]{background:#162127;color:white}nav i{width:8px;hei
 .leg-strip .stop{flex:none;display:grid;place-items:center;min-width:32px;height:32px;border:1px solid var(--day-ink);border-radius:50%;background:white;color:var(--day-ink);font:inherit;font-weight:700}
 .leg-strip .stop[aria-current=step]{background:var(--day-ink);color:white}.leg-strip :deep(.drive-leg){flex:none;gap:5px;padding:6px 8px;font-size:12px;min-height:32px}.leg-strip :deep(.drive-leg svg){width:15px;height:15px}
 @media(max-height:480px){.place-preview{min-height:32px}.place-preview img,.number{height:34px;width:34px}header{padding-top:3px;padding-bottom:3px}.map-footer{padding-top:5px;padding-bottom:5px}}
+.driving-map { background: var(--bg,#f0f3fb); color: var(--text,#19263d); }
+header,.map-footer,.overview-status { background: var(--surface,#fff); box-shadow: 0 1px 0 var(--border,#d9dfec); }
+.back,.switch-stop button { width: 44px; height: 44px; background: var(--surface-inset,#f6f7fc); color: var(--text,#19263d); }
+nav button { min-height: 44px; border-radius: var(--control-radius,10px); background: var(--surface-inset,#f6f7fc); color: var(--text,#19263d); }
+nav button[aria-pressed=true] { background: var(--primary,#4938b1); color: var(--primary-ink,#fff); }
+.place-info span,.place-info p,.map-status,.overview-status { color: var(--muted,#4e5d75); }
+.overview-status button { min-height: 44px; color: var(--primary,#4938b1); }
+.leg-strip .stop { min-width: 44px; height: 44px; }
+.leg-strip :deep(.drive-leg) { min-height: 44px; }
+.driving-map button:focus-visible { outline: 3px solid var(--focus,#4938b1); outline-offset: 2px; }
+.canvas :deep(.map-wrap.is-schematic) { overflow-y: auto; overscroll-behavior: contain; }
+.canvas :deep(.route-schematic) { padding-bottom: 18px; }
 </style>

@@ -26,6 +26,21 @@ onBeforeUnmount(() => { if (element.value?.open) element.value.close() })
 </template>
 
 <style scoped>
-.trip-edit-dialog{margin:auto;width:min(500px,calc(100% - 32px));max-width:none;max-height:90vh;border:0;padding:0;border-radius:15px;color:inherit;background:white;overflow:auto}
-.trip-edit-dialog::backdrop{background:#13271db3}
+.trip-edit-dialog {
+  width: min(500px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.trip-edit-dialog::backdrop { background: var(--scrim); }
+.trip-edit-dialog:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (forced-colors: active) { .trip-edit-dialog::backdrop { background: Canvas; opacity: .78; } }
 </style>

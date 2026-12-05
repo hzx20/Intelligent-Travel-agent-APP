@@ -7,7 +7,10 @@ import { guestTrips, isGuestTripId } from '../store/guestTrips'
 import { saveTripSnapshot } from '../store/tripSnapshotSave'
 import PlannerTripList from '../components/PlannerTripList.vue'
 import FeaturedCarousel from '../components/FeaturedCarousel.vue'
+import FeaturedCover from '../components/FeaturedCover.vue'
+import FeaturedCoverCredit from '../components/FeaturedCoverCredit.vue'
 import TripDatePicker from '../components/TripDatePicker.vue'
+import TripEditDialog from '../components/TripEditDialog.vue'
 import TripMap from '../components/TripMap.vue'
 import FeaturedWeather from '../components/FeaturedWeather.vue'
 import DrivingItineraryMap from '../components/DrivingItineraryMap.vue'
@@ -57,14 +60,26 @@ function profileFor(item) { return placeProfiles.value[item.name] || {} }
 function openMap(dayNumber = 0) { mapDayNumber.value = dayNumber; mapOpen.value = true }
 function followingLeg(item) { return (legsByDay.value[currentDay.value?.day_number] || []).find(leg => leg.start.id === item.id) }
 const activeFeaturedId = ref(''), recommendationsExpanded = ref(false), recommendationCategory = ref('到县城去')
+const recommendationsHeading = ref(null)
 const carouselCards = computed(() => featured.value.filter(card => card.homepage_order != null).sort((a, b) => a.homepage_order - b.homepage_order))
 const categoryCards = computed(() => featured.value.filter(card => card.recommendation_category === recommendationCategory.value))
+const coverCredits = computed(() => Object.fromEntries(featured.value.filter(card => card.cover_url && card.cover_credit)
+  .map(card => [card.cover_url, card.cover_credit])))
 let featuredReturn = null
 function openFeatured(card, source = 'carousel') {
   featuredReturn = { id: card.id, source, scrollY: window.scrollY }
   router.push(`/trips/featured/${card.id}`)
 }
-function openRecommendations() { recommendationsExpanded.value = true }
+async function openRecommendations() {
+  recommendationsExpanded.value = true
+  await nextTick()
+  recommendationsHeading.value?.focus()
+}
+async function collapseRecommendations() {
+  recommendationsExpanded.value = false
+  await nextTick()
+  document.querySelector('.carousel .view-all')?.focus()
+}
 async function restoreFeaturedReturn() {
   if (!featuredReturn || screen.value !== 'home') return
   const saved = featuredReturn
@@ -85,6 +100,7 @@ const initialForm = ref('')
 const initialLocation = ref('')
 const dateDirty = ref(false)
 const expenseDirty = ref(false), expenseSaving = ref(false)
+const createButton = ref(null)
 const panelHasDraft = computed(() => {
   if (panel.value === 'item') return JSON.stringify(form) !== initialForm.value || JSON.stringify(selectedLocation.value) !== initialLocation.value
   if (panel.value === 'title') return JSON.stringify(titleForm) !== initialForm.value
@@ -99,6 +115,13 @@ function beforeUnload(event) { guardTripUnload(event, hasDraft.value, busy.value
 function closePanel() {
   if (allowTripDeparture(panelHasDraft.value, busy.value, message => window.confirm(message))) panel.value = ''
 }
+watch(panel, async (next, previous) => {
+  await nextTick()
+  if (previous === 'menu' && next === 'import') document.querySelector('.import-sheet textarea')?.focus()
+  if ((previous === 'menu' || previous === 'import') && !next && screen.value === 'home') {
+    createButton.value?.focus({ preventScroll: true })
+  }
+})
 onBeforeRouteLeave(confirmDeparture)
 onBeforeRouteUpdate(confirmDeparture)
 onMounted(() => {
@@ -192,7 +215,17 @@ function goBack() {
   else router.push('/')
 }
 function matchParts(name) { const index=name.toLowerCase().indexOf(query.value.toLowerCase()); return index<0 ? [name,'',''] : [name.slice(0,index),name.slice(index,index+query.value.length),name.slice(index+query.value.length)] }
-function searchKey(e) { if(e.key==='ArrowDown'){e.preventDefault();selected.value=Math.min(selected.value+1,suggestions.value.length-1)} else if(e.key==='ArrowUp'){e.preventDefault();selected.value=Math.max(0,selected.value-1)} else if(e.key==='Enter'){e.preventDefault();choose(suggestions.value[selected.value]?.name || query.value)} }
+function searchKey(event) {
+  if (event.isComposing) return
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    choose(suggestions.value[selected.value]?.name || query.value)
+  } else if (suggestions.value.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+    event.preventDefault()
+    const delta = event.key === 'ArrowDown' ? 1 : -1
+    selected.value = Math.max(0, Math.min(selected.value + delta, suggestions.value.length - 1))
+  }
+}
 function snapshot(source) { return {title: source.title, destination:source.destination || '',start_date:source.start_date || null,date_mode:source.date_mode || (source.start_date ? 'specific' : 'flexible'),flexible_kind:source.flexible_kind || null,flexible_start:source.flexible_start || null,flexible_end:source.flexible_end || null,cover_url:cover(source),days:(source.days || []).map(d=>({theme:d.theme || '',items:(d.items || []).map(i=>({...i}))})),places:(source.places || []).map(i=>({...i}))} }
 async function saveSnapshot(data, targetTrip=null, resume=false) {
   if (busy.value) return
@@ -298,34 +331,129 @@ async function addDay(){if(screen.value==='draft'){trip.value.days.push({id:Date
 </script>
 
 <template>
-<main class="planner" :class="{'detail-page':['featured','personal','draft'].includes(screen)}">
+<main class="planner" :class="{ 'home-page': screen === 'home' }">
   <template v-if="screen==='home'">
-    <header class="home-head"><h1>行程计划</h1><button class="avatar" aria-label="个人中心" @click="router.push('/me')">♙</button></header>
-    <div class="theme-row"><button class="search-round" aria-label="搜索目的地" @click="router.push('/trips/new')">⌕</button></div>
-    <FeaturedCarousel v-if="carouselCards.length" :cards="carouselCards" v-model:active-id="activeFeaturedId" :expanded="recommendationsExpanded" @select="openFeatured" @view-all="openRecommendations" />
-    <p v-else-if="!loading" class="muted">精选行程暂不可用</p>
-    <section v-show="recommendationsExpanded" id="featured-recommendations" class="expanded-recommendations" aria-label="全部推荐">
-      <div class="recommendation-heading"><h2>全部推荐</h2><button class="collapse-recommendations" @click="recommendationsExpanded=false">收起</button></div>
-      <div class="theme-row" aria-label="推荐分类"><button v-for="category in ['到县城去', '小众秘境']" :key="category" class="pill" :class="{active: recommendationCategory===category}" :aria-pressed="recommendationCategory===category" @click="recommendationCategory=category">{{ category }}</button></div>
-      <div class="recommendations"><button v-for="card in categoryCards" :key="card.id" class="large-card category-card" :data-featured-id="card.id" @click="openFeatured(card, 'list')"><img v-if="cover(card)" :src="cover(card)" alt=""><div v-else class="large-placeholder">✦</div><div><h2>{{card.title}}</h2><small>{{card.day_count}} 天 · {{card.place_count}} 个地点</small><p>{{card.description}}</p></div></button><p v-if="!categoryCards.length" class="muted">该分类暂无推荐路线</p></div>
-    </section>
-    <button class="explore-entry" @click="router.push('/spots')"><span>地点探索</span><small>发现景点与已收藏地点</small><span aria-hidden="true">→</span></button>
-    <section class="my-trips">
-      <PlannerTripList :trips="list" :loading="loading" :error="tripListError" :account-id="user?.id || 0"
-        :has-more="!!tripsCursor" :loading-more="loadingTripPage" :page-error="tripPageError"
+    <header class="home-head">
+      <div class="home-toolbar">
+        <h1><span class="brand-mark" aria-hidden="true"></span>行程计划</h1>
+        <div class="home-actions">
+          <button type="button" class="toolbar-link" @click="router.push('/me')">个人中心</button>
+          <button ref="createButton" type="button" class="main-action" aria-label="新建 · 创建行程" aria-haspopup="dialog"
+            @click="panel='menu'"><span aria-hidden="true">+</span> 新建</button>
+        </div>
+      </div>
+    </header>
+    <div class="home-content">
+      <button type="button" class="home-search" aria-label="搜索目的地" @click="router.push('/trips/new')">
+        <span class="search-symbol" aria-hidden="true"></span>
+        <span>搜索城市或国家</span>
+        <span class="home-arrow" aria-hidden="true">›</span>
+      </button>
+      <FeaturedCarousel v-if="carouselCards.length" :cards="carouselCards" v-model:active-id="activeFeaturedId"
+        :expanded="recommendationsExpanded" @select="openFeatured" @view-all="openRecommendations" />
+      <p v-else-if="!loading" class="no-results">精选行程暂不可用</p>
+      <section v-show="recommendationsExpanded" id="featured-recommendations" class="expanded-recommendations" aria-labelledby="recommendations-heading">
+        <div class="recommendation-heading">
+          <h2 id="recommendations-heading" ref="recommendationsHeading" tabindex="-1">全部推荐</h2>
+          <button type="button" class="toolbar-link" @click="collapseRecommendations">收起</button>
+        </div>
+        <div class="theme-row" role="group" aria-label="推荐分类">
+          <button v-for="category in ['到县城去', '小众秘境']" :key="category" class="pill"
+            :class="{active: recommendationCategory===category}" :aria-pressed="recommendationCategory===category"
+            @click="recommendationCategory=category">{{ category }}</button>
+        </div>
+        <div class="recommendations">
+          <article v-for="card in categoryCards" :key="card.id" class="recommendation">
+            <button type="button" class="large-card category-card" :data-featured-id="card.id" @click="openFeatured(card, 'list')">
+              <FeaturedCover :src="cover(card)" />
+              <span class="recommendation-copy"><strong>{{card.title}}</strong><small>{{card.day_count}} 天 · {{card.place_count}} 个地点</small><span>{{card.description}}</span></span>
+            </button>
+            <FeaturedCoverCredit :credit="card.cover_credit" />
+          </article>
+          <p v-if="!categoryCards.length" class="no-results">该分类暂无推荐路线</p>
+        </div>
+      </section>
+      <button type="button" class="explore-entry" @click="router.push('/spots')">
+        <span class="explore-symbol" aria-hidden="true">⌖</span>
+        <span><strong>地点探索</strong><small>发现景点与已收藏地点</small></span>
+        <span class="home-arrow" aria-hidden="true">↗</span>
+      </button>
+      <PlannerTripList class="home-trip-list" :trips="list" :loading="loading" :error="tripListError" :account-id="user?.id || 0"
+        :has-more="!!tripsCursor" :loading-more="loadingTripPage" :page-error="tripPageError" :cover-credits="coverCredits"
         @open="id => router.push(`/trips/${id}`)" @deleted="tripDeleted" @refresh="load" @load-more="loadMoreTrips" />
-    </section>
-    <button class="floating-plus" aria-label="创建行程" @click="panel='menu'">＋</button>
+    </div>
   </template>
-  <template v-else-if="screen==='search'"><button class="back" aria-label="返回" @click="goBack()">‹</button><h1 class="page-title">想去哪儿</h1><div class="search-box"><input v-model="query" type="search" autocomplete="off" placeholder="输入城市 / 国家" aria-label="输入城市或国家" @keydown="searchKey"><button v-if="query" aria-label="清空" @click="query=''">×</button></div><div class="suggestions" role="listbox"><button v-for="(s,i) in suggestions" :key="s.name+s.region" :class="{chosen:i===selected}" @click="choose(s.name)"><b>{{matchParts(s.name)[0]}}<span class="hit">{{matchParts(s.name)[1]}}</span>{{matchParts(s.name)[2]}}</b><small>{{s.region}}</small></button><button v-if="query.trim()" @click="choose(query)"><b>使用“{{query.trim()}}”继续</b><small>按输入的目的地创建</small></button></div><section v-if="!query.trim() && popularDestinations.length" class="popular"><h2>热门目的地</h2><div><button v-for="city in popularDestinations" :key="city" class="pill" @click="choose(city)">{{city}}</button></div></section></template>
-  <template v-else-if="screen==='recommendations'"><button class="back" aria-label="返回" @click="router.push('/trips/new')">‹</button><button class="destination-pill" @click="router.push('/trips/new')">{{destination}}　×</button><h1 class="page-title">推荐行程</h1><div class="recommendations"><button v-for="card in featured" :key="card.id" class="large-card" @click="router.push(`/trips/featured/${card.id}`)"><img v-if="cover(card)" :src="cover(card)" alt=""><div v-else class="large-placeholder">✦</div><div><h2>{{card.title}}</h2><small>{{card.day_count}} 天 · {{card.place_count}} 个地点</small><p>{{card.description}}</p></div></button><p v-if="!loading&&!featured.length" class="no-results">这里还没有精选路线，可以从空白行程开始。</p></div><div class="bottom-bar"><button class="black" @click="router.push({path:'/trips/draft',query:{destination}})">跳过推荐，继续创建</button></div></template>
-  <template v-else-if="trip"><div class="detail-head"><button class="back" aria-label="返回" @click="goBack()">‹</button><div class="detail-title"><div><h1>{{trip.title}}</h1><p>{{tripDateSummary(trip)}} · {{trip.days.length}} 天 {{Math.max(0,trip.days.length-1)}} 晚</p></div><button v-if="personal" class="edit-title" @click="editTitle">编辑</button></div><button v-if="screen==='personal'" class="workspace-link date-entry" @click="openDates">选择日期 →</button></div><div class="detail-body"><div class="day-tabs"><button class="pill" :class="{active:tab===0}" @click="tab=0">总览</button><button v-for="(day,index) in trip.days" :key="day.id || index" class="pill" :class="{active:tab===index+1}" @click="tab=index+1">{{dateLabel(day)}}</button><button v-if="personal" class="pill" @click="addDay">＋ 天</button></div>
+  <template v-else-if="screen==='search'">
+    <button class="back" aria-label="返回" @click="goBack()"><span aria-hidden="true">‹</span> 返回</button>
+    <h1 class="page-title">想去哪儿</h1>
+    <div class="search-box">
+      <span class="search-symbol" aria-hidden="true"></span>
+      <input v-model="query" type="search" autocomplete="off" placeholder="输入城市 / 国家" aria-label="输入城市或国家" @keydown="searchKey">
+      <button v-if="query" type="button" aria-label="清空" @click="query=''">×</button>
+    </div>
+    <div v-if="query.trim()" class="suggestions" role="group" aria-label="匹配的目的地">
+      <button v-for="(s,i) in suggestions" :key="s.name+s.region" :class="{chosen:i===selected}" @click="choose(s.name)">
+        <span>{{matchParts(s.name)[0]}}<b class="hit">{{matchParts(s.name)[1]}}</b>{{matchParts(s.name)[2]}}</span><small>{{s.region}}</small>
+      </button>
+      <button @click="choose(query)"><b>使用“{{query.trim()}}”继续</b><small>按输入的目的地创建</small></button>
+    </div>
+    <section v-if="!query.trim() && popularDestinations.length" class="popular">
+      <h2>热门目的地</h2>
+      <div><button v-for="city in popularDestinations" :key="city" class="outline" @click="choose(city)">{{city}}</button></div>
+    </section>
+  </template>
+  <template v-else-if="screen==='recommendations'">
+    <button class="back" aria-label="返回" @click="router.push('/trips/new')"><span aria-hidden="true">‹</span> 返回</button>
+    <h1 class="page-title">推荐行程</h1>
+    <div class="destination-row"><span>{{ destination }}</span><button type="button" class="toolbar-link" @click="router.push('/trips/new')">更换目的地</button></div>
+    <div class="recommendations destination-results">
+      <article v-for="card in featured" :key="card.id" class="recommendation">
+        <button type="button" class="large-card" @click="router.push(`/trips/featured/${card.id}`)">
+          <FeaturedCover :src="cover(card)" />
+          <span class="recommendation-copy"><strong>{{card.title}}</strong><small>{{card.day_count}} 天 · {{card.place_count}} 个地点</small><span>{{card.description}}</span></span>
+        </button>
+        <FeaturedCoverCredit :credit="card.cover_credit" />
+      </article>
+      <p v-if="!loading&&!featured.length" class="no-results">这里还没有精选路线，可以从空白行程开始。</p>
+    </div>
+    <div class="bottom-bar"><button class="main-action" @click="router.push({path:'/trips/draft',query:{destination}})">跳过推荐，继续创建</button></div>
+  </template>
+  <template v-else-if="trip">
+    <header class="detail-head">
+      <div class="detail-actions">
+        <button class="back" aria-label="返回" @click="goBack()"><span aria-hidden="true">‹</span> 返回</button>
+        <button v-if="screen==='featured'" class="toolbar-link" :disabled="busy" @click="copied ? router.push('/') : copyFeatured()">
+          {{copied?'返回首页':busy?'正在复制…':'复制为我的行程'}}
+        </button>
+      </div>
+      <div class="detail-title">
+        <div>
+          <h1>{{trip.title}}</h1>
+          <p>{{tripDateSummary(trip)}} · {{trip.days.length}} 天 {{Math.max(0,trip.days.length-1)}} 晚<template v-if="screen === 'featured'"> · {{itemCount(trip)}} 个地点</template></p>
+        </div>
+        <button v-if="personal" class="edit-title" @click="editTitle">编辑</button>
+      </div>
+      <button v-if="screen==='personal'" class="date-entry" @click="openDates">选择日期 →</button>
+    </header>
+    <div class="detail-body">
+    <div class="day-tabs" role="group" aria-label="行程天次">
+      <button class="pill" :class="{active:tab===0}" :aria-pressed="tab===0" @click="tab=0">总览</button>
+      <button v-for="(day,index) in trip.days" :key="day.id || index" class="pill" :class="{active:tab===index+1}"
+        :aria-pressed="tab===index+1" @click="tab=index+1">{{dateLabel(day)}}</button>
+      <button v-if="personal" class="pill" aria-label="添加一天" @click="addDay">＋ 天</button>
+    </div>
     <template v-if="tab===0">
-      <h2>📝 行程说明</h2>
-      <div class="note-card">{{trip.description || '记录这段旅程的点滴。'}}</div>
-      <h2>行程概览</h2>
-      <div v-if="screen !== 'draft'" class="map-preview"><div class="map-box"><TripMap :items="trip.days.flatMap(d=>d.items)" :connect="false" unavailable-message="地图暂不可用，仍可查看行程。" /></div><button class="preview-map-button" @click="openMap()">查看地图</button></div>
-      <button v-for="(day,index) in trip.days" :key="day.id || index" class="day-summary" @click="tab=index+1"><strong>{{dateLabel(day)}}</strong><p>{{day.items.map(i=>i.name).join(' → ') || '还没有安排地点'}}</p></button>
+      <section v-if="screen !== 'draft'" class="map-preview" aria-label="路线预览">
+        <div class="day-heading"><h2>路线预览</h2><button class="preview-map-button" @click="openMap()">查看地图</button></div>
+        <div class="map-box">
+          <TripMap :items="trip.days.flatMap(d=>d.items)" :connect="screen === 'featured'" :connect-groups="trip.days.map(d => d.items)"
+            :day-numbers="trip.days.map(d => d.day_number)" :route-days="trip.days"
+            :route-schematic="screen === 'featured'" unavailable-message="地图暂不可用，仍可查看行程。" />
+        </div>
+      </section>
+      <section class="notes"><h2>行程说明</h2><div class="note-card">{{trip.description || '记录这段旅程的点滴。'}}</div></section>
+      <h2 class="section-heading">行程概览</h2>
+      <button v-for="(day,index) in trip.days" :key="day.id || index" class="day-summary" @click="tab=index+1"><strong>{{dateLabel(day)}}</strong><span>{{day.items.map(i=>i.name).join(' → ') || '还没有安排地点'}}</span></button>
       <div v-if="trip.places?.length" class="day-summary"><strong>待安排</strong><p>{{trip.places.map(i=>i.name).join('、')}}</p></div>
     </template>
     <template v-else-if="currentDay">
@@ -353,16 +481,34 @@ async function addDay(){if(screen.value==='draft'){trip.value.days.push({id:Date
     </template>
     <FeaturedWeather v-if="screen === 'featured' || screen === 'personal'" :trip="trip" :personal="screen === 'personal'" :place-profiles="placeProfiles" />
     <TripExpenses v-if="screen === 'personal'" :key="`${trip.id}-${user?.id || 0}`" :trip="trip" :current-day-id="tab ? currentDay?.id : null" :busy="busy" @updated="value => trip = value" @dirty="expenseDirty = $event" @saving="expenseSaving = $event" />
-    <DrivingItineraryMap v-if="mapOpen" :trip="trip" :legs-by-day="legsByDay" :profile-for="profileFor" v-model:day-number="mapDayNumber" @retry="retryRoutes" @close="mapOpen=false" />
-  </div><div v-if="screen==='featured'" class="bottom-bar"><button class="black" :disabled="busy" @click="copied ? router.push('/') : copyFeatured()">{{copied?'返回首页':busy?'正在复制…':'复制为我的行程'}}</button></div><div v-else-if="screen==='draft'" class="bottom-bar"><button class="black" :disabled="busy" @click="saveSnapshot(snapshot(trip))">{{busy?'正在保存…':'保存行程'}}</button></div></template>
+    <DrivingItineraryMap v-if="mapOpen" :trip="trip" :legs-by-day="legsByDay" :profile-for="profileFor" :route-schematic="screen === 'featured'"
+      v-model:day-number="mapDayNumber" @retry="retryRoutes" @close="mapOpen=false" />
+  </div>
+  <div v-if="screen==='draft'" class="bottom-bar"><button class="main-action" :disabled="busy" @click="saveSnapshot(snapshot(trip))">{{busy?'正在保存…':'保存行程'}}</button></div>
+  </template>
   <p v-if="loading" class="status" role="status">正在加载…</p><div v-if="error && !panel" class="status error" role="alert">{{error}} <button @click="error=''">关闭</button></div><div v-if="screen !== 'home' && pending && !busy && !panel" class="recovery" role="status">上次保存结果待确认。<button @click="saveSnapshot(pending.snapshot,null,true)">继续原次保存</button><button @click="abandonPending">放弃恢复</button></div>
-  <div v-if="panel" class="overlay" @click.self="closePanel"><div v-if="error" class="panel-error" role="alert">{{error}} <button @click="error=''">关闭</button><button v-if="pending" @click="panel='';saveSnapshot(pending.snapshot,null,true)">继续原次保存</button></div><div v-if="panel==='menu'" class="menu-panel"><button class="menu-create" @click="panel='';router.push('/trips/new')">创建新的行程 <span>⊕</span></button><button class="menu-import" @click="openImport">智能导入 <small>粘贴正文或分享链接</small><span>⇩</span></button><button class="close-panel" aria-label="关闭" @click="panel=''">×</button></div>
-    <div v-else-if="panel==='import'" class="sheet import-sheet" role="dialog" aria-modal="true" aria-labelledby="import-title">
+  <TripEditDialog v-if="panel" class="planner-dialog" :class="{ 'create-dialog': panel === 'menu' }"
+    :label="{menu:'新建行程', import:'智能导入地点/行程', item:editItem ? '编辑地点' : '添加地点', title:'编辑行程', dates:'选择行程日期'}[panel]"
+    :busy="busy" @close="closePanel">
+    <div v-if="error && (panel !== 'import' || pending)" class="panel-error" role="alert">
+      {{error}} <button type="button" @click="error=''">关闭提示</button>
+      <button v-if="pending" type="button" @click="panel='';saveSnapshot(pending.snapshot,null,true)">继续原次保存</button>
+    </div>
+    <section v-if="panel==='menu'" class="sheet menu-panel">
+      <div class="sheet-head"><h2>新建行程</h2><button type="button" aria-label="关闭" @click="closePanel">×</button></div>
+      <button type="button" class="create-option" @click="panel='';router.push('/trips/new')">
+        <span class="option-symbol" aria-hidden="true">+</span><span><strong>创建新的行程</strong><small>从目的地开始</small></span><span aria-hidden="true">›</span>
+      </button>
+      <button type="button" class="create-option" @click="openImport">
+        <span class="option-symbol" aria-hidden="true">↓</span><span><strong>智能导入</strong><small>粘贴正文或分享链接</small></span><span aria-hidden="true">›</span>
+      </button>
+    </section>
+    <div v-else-if="panel==='import'" class="sheet import-sheet">
       <div class="sheet-head"><h2 id="import-title">智能导入地点/行程</h2><button type="button" aria-label="关闭导入" @click="closePanel">×</button></div>
       <p id="import-help">粘贴小红书分享文案、链接或中文维基导游链接，也可以直接粘贴正文。识别后可预览并确认保存。</p>
       <textarea v-model="input" aria-label="分享链接或正文" aria-describedby="import-help" placeholder="在这里长按粘贴链接或正文" rows="5"></textarea>
-      <p v-if="error" class="import-error" role="alert">{{error}}</p>
-      <div class="import-actions"><button type="button" class="black" :disabled="busy || readingClipboard" @click="pasteAndParse">{{busy || readingClipboard ? '正在识别…' : input.trim() ? '识别内容' : '粘贴并识别'}}</button></div>
+      <p v-if="error && !pending" class="import-error" role="alert">{{error}}</p>
+      <div class="import-actions"><button type="button" class="main-action" :disabled="busy || readingClipboard" @click="pasteAndParse">{{busy || readingClipboard ? '正在识别…' : input.trim() ? '识别内容' : '粘贴并识别'}}</button></div>
       <template v-if="preview">
         <p v-if="preview.source_type==='wikivoyage'">来源：<a :href="preview.source_url" target="_blank" rel="noopener noreferrer">中文维基导游</a> · <a :href="preview.license_url" target="_blank" rel="noopener noreferrer">使用许可</a></p>
         <label>保存到<select v-model="target"><option value="new">新建行程</option><option v-for="t in list" :key="t.id" :value="String(t.id)">{{t.title}}</option></select></label>
@@ -373,44 +519,310 @@ async function addDay(){if(screen.value==='draft'){trip.value.days.push({id:Date
         <p v-if="target!=='new' && preview.days?.length">识别出的日程会追加在已有行程的最后。</p>
         <div v-for="(d,index) in preview.days" :key="index" class="import-day"><b>第 {{d.day_number}} 天</b><p>{{d.items.map(i=>i.name).join(' → ')}}</p></div>
         <div v-if="preview.unscheduled?.length" class="import-day"><b>待安排</b><p>{{preview.unscheduled.map(i=>i.name).join('、')}}</p></div>
-        <button class="black" :disabled="busy" @click="confirmImport">确认保存</button>
+        <button class="main-action" :disabled="busy" @click="confirmImport">确认保存</button>
       </template>
     </div>
-    <div v-else-if="panel==='item'" class="sheet"><div class="sheet-head"><h2>{{editItem?'编辑地点':'添加地点'}}</h2><button @click="closePanel">×</button></div><label>地点名称<input v-model="form.name" maxlength="160"></label><p v-if="selectedLocation && form.name.trim() === selectedLocation.name && Number.isFinite(selectedLocation.lng) && Number.isFinite(selectedLocation.lat)" role="status">已定位：{{ selectedLocation.address || selectedLocation.name }}</p><PlannerPlaceLookup :name="form.name" :city="trip.destination || ''" @select="selectLocation" /><label>时间<input v-model="form.start_time" type="time"></label><label>备注<textarea v-model="form.note" rows="5" maxlength="4000" placeholder="添加备注"></textarea></label><button class="black" :disabled="busy" @click="saveItem">保存</button><button v-if="editItem" class="delete" :disabled="busy" @click="deleteItem">删除地点</button></div>
-    <div v-else-if="panel==='title'" class="sheet"><div class="sheet-head"><h2>编辑行程</h2><button @click="closePanel">×</button></div><label>行程名称<input v-model="titleForm.title" maxlength="100"></label><label v-if="screen==='draft'">出发日期<input v-model="titleForm.start_date" type="date"></label><button class="black" :disabled="busy" @click="saveTitle">保存</button></div>
+    <div v-else-if="panel==='item'" class="sheet"><div class="sheet-head"><h2>{{editItem?'编辑地点':'添加地点'}}</h2><button type="button" aria-label="关闭地点编辑" @click="closePanel">×</button></div><label>地点名称<input v-model="form.name" maxlength="160"></label><p v-if="selectedLocation && form.name.trim() === selectedLocation.name && Number.isFinite(selectedLocation.lng) && Number.isFinite(selectedLocation.lat)" role="status">已定位：{{ selectedLocation.address || selectedLocation.name }}</p><PlannerPlaceLookup :name="form.name" :city="trip.destination || ''" @select="selectLocation" /><label>时间<input v-model="form.start_time" type="time"></label><label>备注<textarea v-model="form.note" rows="5" maxlength="4000" placeholder="添加备注"></textarea></label><button class="main-action" :disabled="busy" @click="saveItem">保存</button><button v-if="editItem" class="delete" :disabled="busy" @click="deleteItem">删除地点</button></div>
+    <div v-else-if="panel==='title'" class="sheet"><div class="sheet-head"><h2>编辑行程</h2><button type="button" aria-label="关闭行程编辑" @click="closePanel">×</button></div><label>行程名称<input v-model="titleForm.title" maxlength="100"></label><label v-if="screen==='draft'">出发日期<input v-model="titleForm.start_date" type="date"></label><button class="main-action" :disabled="busy" @click="saveTitle">保存</button></div>
     <TripDatePicker v-else-if="panel==='dates'" :trip="trip" :busy="busy" @dirty="dateDirty=$event" @close="closePanel" @confirm="saveDates" />
-  </div>
+  </TripEditDialog>
 </main>
 </template>
 
 <style scoped>
-.expanded-recommendations { margin-top: 30px; }
-.recommendation-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
-.recommendation-heading h2 { font-size: 23px; }
-.collapse-recommendations { border: 0; background: transparent; color: #666; padding: 8px; }
-:global(body:has(.planner)){background:#f4f5f6;padding-bottom:0!important}.planner{--ink:#111;color:var(--ink);background:white;min-height:100dvh;max-width:600px;margin:auto;padding:48px 22px 140px;position:relative;box-shadow:0 0 45px #2638470a}.planner button{font:inherit;cursor:pointer}.planner button:focus-visible,.planner input:focus-visible,.planner textarea:focus-visible,.planner select:focus-visible{outline:3px solid #45b9e9;outline-offset:2px}.home-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:30px}.home-head h1,.page-title{font-size:34px;line-height:1.2;letter-spacing:-.04em;font-weight:800}.avatar{width:44px;height:44px;border:1px solid #e8e8e8;border-radius:50%;background:#f8f8f8;color:#aaa;font-size:24px!important}.theme-row{display:flex;align-items:center;gap:9px;overflow:auto;scrollbar-width:none;margin-bottom:24px}.theme-row::-webkit-scrollbar,.featured-strip::-webkit-scrollbar,.day-tabs::-webkit-scrollbar{display:none}.pill,.search-round,.destination-pill{flex:none;border:1px solid #ebebeb;background:white;border-radius:28px;padding:10px 18px;min-height:43px;font-weight:650;color:#8c8c8c;white-space:nowrap}.pill.active{border:2px solid #111;color:#111}.search-round{padding:0;width:44px;font-size:25px!important;color:#111}.featured-strip{display:flex;gap:12px;overflow:auto;scroll-snap-type:x mandatory;margin-right:-22px;padding:0 22px 8px 0;scrollbar-width:none}.mini-card{scroll-snap-align:start;flex:0 0 235px;min-height:240px;border:0;border-radius:24px;background:#f6f6f6;text-align:left;padding:22px;display:flex;flex-direction:column;align-items:flex-start;gap:15px}.mini-card b{font-size:18px;line-height:1.4;min-height:50px}.mini-card img,.cover-placeholder{width:100px;height:76px;object-fit:cover;border-radius:14px}.cover-placeholder,.large-placeholder{display:grid;place-items:center;background:#dcebf5;color:#81b0c7;font-size:38px}.mini-card small{color:#999;font-weight:650;font-size:13px}.my-trips{margin-top:42px}.my-trips h2{font-size:24px;margin-bottom:18px}.empty{text-align:center;padding:12px 0 40px}.empty-art{font-size:30px;color:#ef9b67;height:110px;display:flex;align-items:center;justify-content:center;gap:10px}.empty-art span{display:grid;place-items:center;width:80px;height:80px;border:3px solid #333;border-radius:24px;transform:rotate(-15deg);font-size:46px;color:#42bcea}.empty h3{font-size:18px}.empty p{color:#999;margin:10px 0 22px}.black{display:flex;align-items:center;justify-content:center;min-height:50px;border:0;background:#080808;color:white;border-radius:40px;padding:12px 25px;font-size:16px!important;font-weight:700!important}.black:disabled{opacity:.55}.empty .black{margin:auto}.personal-card{width:100%;display:flex;justify-content:space-between;align-items:flex-start;gap:15px;border:0;border-radius:24px;background:#e0efff;text-align:left;padding:25px;margin-bottom:12px}.personal-card small{display:inline-block;background:#fff;border-radius:20px;color:#888;padding:5px 10px}.personal-card h3{font-size:20px;line-height:1.35;margin:16px 0 10px}.personal-card p{color:#78909d;font-weight:650;line-height:1.7}.personal-card img{width:84px;height:84px;object-fit:cover;border-radius:14px}.floating-plus{position:fixed;bottom:max(28px,env(safe-area-inset-bottom));right:max(calc((100vw - 600px)/2 + 24px),24px);z-index:12;width:58px;height:58px;border-radius:50%;border:2px solid #444;background:#000;color:#fff;font-size:37px!important;line-height:1;box-shadow:0 10px 24px #0003}.back{width:44px;height:44px;border:0;background:transparent;text-align:left;font-size:42px!important;line-height:1;padding:0;margin:-15px 0 38px}.page-title{margin:0 0 30px}.search-box{display:flex;border-radius:28px;background:#f4f4f4;align-items:center;padding:0 18px}.search-box input{width:100%;min-width:0;height:54px;border:0;outline:0;background:transparent;font-size:16px}.search-box input::-webkit-search-cancel-button{display:none}.search-box button{border:0;background:#ddd;color:#777;border-radius:50%;width:24px;height:24px;font-size:18px}.suggestions{padding-top:14px}.suggestions button{display:block;text-align:left;width:100%;background:white;border:0;border-bottom:1px solid #f3f3f3;padding:15px 0;min-height:66px}.suggestions b,.suggestions small{display:block}.suggestions b{font-size:19px}.suggestions small{color:#999;margin-top:5px}.suggestions .hit{color:#30b9ee}.suggestions .chosen{background:#f8fbfd}.destination-pill{display:block;background:#f5f5f5;color:#111;margin:0 0 40px}.recommendations{display:grid;gap:17px}.large-card{display:block;width:100%;padding:0;border:0;background:#fff;box-shadow:0 8px 30px #0000000d;border-radius:24px;overflow:hidden;text-align:left}.large-card img,.large-placeholder{width:100%;height:190px;object-fit:cover}.large-card>div:last-child{padding:20px}.large-card h2{font-size:22px;line-height:1.3}.large-card small{display:block;color:#999;margin:8px 0}.large-card p{font-size:15px;color:#555;line-height:1.6}.bottom-bar{position:fixed;z-index:10;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,600px);padding:14px 22px max(18px,env(safe-area-inset-bottom));background:linear-gradient(transparent,#fff 30%)}.bottom-bar .black{width:100%}.no-results,.muted{color:#999;line-height:1.6;padding:25px 0}.detail-page{padding:0 0 140px;background:#e1f0ff}.detail-head{padding:48px 22px 30px}.detail-head .back{margin-bottom:38px}.detail-title{display:flex;align-items:end;justify-content:space-between;gap:10px}.detail-title h1{font-size:30px;line-height:1.2;letter-spacing:-.04em;overflow-wrap:anywhere}.detail-title p{color:#788d9a;margin-top:13px;font-weight:650}.edit-title{border:0;border-radius:30px;background:white;padding:9px 14px;white-space:nowrap}.detail-body{background:white;border-radius:25px 25px 0 0;min-height:65vh;padding:24px 22px 30px}.day-tabs{display:flex;gap:9px;overflow:auto;scrollbar-width:none;margin:0 -22px 28px;padding:0 22px}.detail-body h2{font-size:19px;margin:25px 0 14px}.note-card,.day-summary{background:#fafafa;border:1px solid #f0f0f0;border-radius:20px;padding:18px;line-height:1.7}.note-card{color:#666}.map-box{height:240px;border-radius:20px;overflow:hidden}.map-box :deep(.map-wrap){min-height:240px}.day-map{height:180px;margin-bottom:24px}.day-map :deep(.map-wrap){min-height:180px}.day-summary{display:block;text-align:left;width:100%;margin:10px 0;color:#111}.day-summary strong{font-size:19px}.day-summary p{font-size:14px;line-height:1.6;margin-top:8px}.day-title{font-size:27px!important}.place-row{display:flex;align-items:flex-start;gap:15px;width:100%;text-align:left;background:white;border:0;border-bottom:1px solid #f1f1f1;padding:18px 0;color:#111}.place-row:disabled{opacity:1;cursor:default}.place-row>span:nth-child(2){flex:1;min-width:0}.place-number{display:grid;place-items:center;width:48px;height:48px;flex:none;border-radius:14px;background:#e2f2fb;color:#4fa5c9;font-weight:700;font-size:18px}.place-row strong,.place-row small{display:block}.place-row strong{font-size:19px;line-height:1.4;margin:4px 0;overflow-wrap:anywhere}.place-row small{color:#999}.place-row p{color:#555;font-size:14px;line-height:1.6;margin-top:7px;white-space:pre-wrap}.chevron{font-size:24px;color:#bbb}.add-place{width:100%;border:1px dashed #b8cbd4;background:#f8fcff;border-radius:15px;padding:15px;margin-top:18px}.status{padding:20px;color:#777}.error{color:#a53d37}.status button,.recovery button{border:0;background:none;text-decoration:underline;color:inherit}.recovery{position:fixed;z-index:31;left:50%;bottom:90px;transform:translateX(-50%);width:min(90%,540px);background:#fff5dd;border-radius:12px;padding:12px;box-shadow:0 4px 20px #0002}.overlay{position:fixed;z-index:30;inset:0;background:#0007;display:flex;align-items:flex-end;justify-content:center}.menu-panel{width:min(100%,600px);padding:20px 24px max(24px,env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:flex-end;gap:10px}.menu-create,.menu-import{position:relative;display:block;width:min(100%,360px);min-height:110px;border:0;border-radius:28px;text-align:left;padding:22px;font-size:20px!important;font-weight:750!important}.menu-create{background:#000;color:#fff}.menu-import{background:#f7fcff;color:#111}.menu-import small{display:block;font-size:13px;font-weight:400;color:#888;margin-top:9px}.menu-create span,.menu-import span{position:absolute;right:22px;bottom:18px;font-size:28px}.close-panel{width:52px;height:52px;border:0;border-radius:50%;background:#858b8e;color:white;font-size:30px!important}.sheet{width:min(100%,600px);max-height:min(90dvh,900px);overflow:auto;background:white;border-radius:25px 25px 0 0;padding:24px 22px max(24px,env(safe-area-inset-bottom))}.sheet-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}.sheet-head h2{font-size:22px}.sheet-head button{border:0;background:none;font-size:28px;color:#888}.sheet p{color:#777;line-height:1.6;margin-bottom:12px}.sheet label{display:block;font-weight:650;margin:15px 0}.sheet input,.sheet textarea,.sheet select{display:block;width:100%;padding:13px;border:1px solid #e5e5e5;border-radius:12px;background:#fafafa;font:inherit;margin-top:8px}.sheet textarea{resize:vertical}.sheet .black{width:100%;margin-top:14px}.outline{border:1px solid #111;background:white;border-radius:25px;padding:10px 20px;margin-top:10px}.import-sheet{overscroll-behavior:contain}.import-sheet textarea{font-size:16px;min-height:110px}.import-sheet .import-error{color:#a53d37;margin:10px 0 0}.import-actions{display:flex;justify-content:flex-end}.import-actions .black{width:auto;margin-top:14px}.import-day{padding:10px 0;border-bottom:1px solid #eee}.import-day p{margin:5px 0}.delete{display:block;margin:14px auto 0;color:#b45151;border:0;background:none;padding:10px}@media(max-width:380px){.planner{padding-left:18px;padding-right:18px}.detail-page{padding-left:0;padding-right:0}.home-head h1,.page-title{font-size:31px}.mini-card{flex-basis:220px}.detail-title h1{font-size:27px}}
-.local-manage{display:inline-block;margin:0 0 18px;color:#557a8f;font-size:14px;text-decoration:underline}.panel-error{position:fixed;z-index:32;top:max(16px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:min(90%,540px);padding:14px;border-radius:12px;background:#fff3e8;color:#a53d37;box-shadow:0 5px 22px #0002;line-height:1.5}.panel-error button{background:none;border:0;color:inherit;text-decoration:underline;margin-left:8px}.workspace-link{display:inline-block;color:#557a8f;font-size:13px;margin-top:18px}
-.date-entry{border:0;background:transparent;padding:0}
-</style>
-
-<style scoped>
-.explore-entry { display:flex; align-items:center; gap:12px; width:100%; margin-top:25px; padding:17px 19px; border:0; border-radius:18px; background:#eef7fa; color:#203d47; text-align:left; }
-.explore-entry span:first-child { font-weight:750; white-space:nowrap; }
-.explore-entry small { flex:1; color:#6e8992; }
-.explore-entry span:last-child { font-size:20px; }
-.popular { margin-top: 32px; }
-.popular h2 { font-size: 19px; margin-bottom: 14px; }
-.popular div { display: flex; flex-wrap: wrap; gap: 9px; }
-.map-preview { position: relative; }
-.preview-map-button { position: absolute; right: 12px; bottom: 12px; border: 0; border-radius: 24px; background: white; padding: 10px 16px; font-weight: 700; box-shadow: 0 3px 14px #0002; }
-.day-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.show-day-map, .attraction-edit { border: 0; background: #f4f5f6; border-radius: 20px; padding: 9px 14px; color: #333; white-space: nowrap; }
-.attraction-card { border: 1px solid #eee; border-radius: 20px; padding: 18px; background: #fff; }
-.attraction-heading { display: flex; gap: 14px; align-items: center; }
-.attraction-heading > div { flex: 1; min-width: 0; }
-.attraction-heading small { color: #999; }
-.attraction-heading h3 { font-size: 19px; overflow-wrap: anywhere; margin-top: 4px; }
-.attraction-image { width: 100%; height: 160px; object-fit: cover; border-radius: 14px; margin-top: 14px; }
-.attraction-card p { margin: 12px 0 0; color: #555; font-size: 14px; line-height: 1.7; white-space: pre-wrap; }
-.attraction-card p b { color: #222; }
+.planner {
+  --gutter: max(20px, env(safe-area-inset-left), env(safe-area-inset-right));
+  width: min(100%, 820px);
+  min-height: 100dvh;
+  margin-inline: auto;
+  padding: max(12px, env(safe-area-inset-top)) var(--gutter) max(32px, env(safe-area-inset-bottom));
+}
+.home-page { width: 100%; padding: 0 0 max(32px, env(safe-area-inset-bottom)); }
+.home-head {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 12;
+  padding-top: env(safe-area-inset-top);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.home-toolbar, .home-content {
+  width: min(100%, 820px);
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+.home-toolbar, .home-actions, .recommendation-heading, .detail-actions, .day-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.home-toolbar { min-height: 60px; padding-block: 8px; }
+.home-toolbar h1 { display: flex; align-items: center; gap: 8px; font-size: 1.125rem; line-height: 1.25; }
+.home-actions { justify-content: flex-end; margin-inline-start: auto; }
+.brand-mark, .explore-symbol, .option-symbol {
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.brand-mark { position: relative; width: 28px; height: 28px; border: 1px solid var(--border); }
+.brand-mark::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-inline-start: 2px solid var(--primary);
+  border-block-end: 2px solid var(--primary);
+  transform: translate(-1px, 1px) skewY(-30deg);
+}
+.brand-mark::after { content: ""; position: absolute; top: 5px; right: 5px; width: 4px; height: 4px; border-radius: 50%; background: var(--route-point); }
+.home-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; padding-block: 16px 0; }
+.home-content .home-trip-list { margin-top: 0; }
+.home-search, .explore-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  text-align: start;
+  padding: 12px;
+}
+.home-search { color: var(--muted); }
+.home-arrow { margin-inline-start: auto; color: var(--primary); font-size: 1.25rem; line-height: 1; }
+.search-symbol { position: relative; flex: none; width: 15px; height: 15px; margin-inline-end: 4px; border: 1.5px solid var(--primary); border-radius: 50%; }
+.search-symbol::after { content: ""; position: absolute; width: 7px; height: 1.5px; top: 11px; left: 10px; transform: rotate(45deg); transform-origin: left center; background: var(--primary); }
+.explore-entry:hover, .home-search:hover { border-color: var(--primary); }
+.explore-entry:active, .home-search:active { background: var(--primary-soft); }
+.explore-symbol, .option-symbol { width: 36px; height: 36px; font-size: 1.125rem; }
+.explore-entry small { display: block; color: var(--muted); font-size: .875rem; }
+.expanded-recommendations { scroll-margin-block-start: calc(72px + env(safe-area-inset-top)); }
+.recommendation-heading h2 { scroll-margin-block-start: calc(72px + env(safe-area-inset-top)); }
+.recommendation-heading h2, .popular h2, .detail-body h2 { font-size: 1.25rem; line-height: 1.35; overflow-wrap: anywhere; }
+.theme-row, .day-tabs {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin-block-end: 16px;
+  border-bottom: 1px solid var(--border);
+}
+.pill {
+  min-height: 44px;
+  padding: 8px 8px 6px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.pill.active { border-bottom-color: var(--primary); color: var(--primary); font-weight: 700; }
+.pill:hover { background: var(--primary-soft); }
+.recommendations { display: grid; gap: 12px; }
+.recommendation { min-width: 0; }
+.recommendation .cover-credit { margin: 4px 0 0 12px; }
+.large-card {
+  width: 100%;
+  height: auto;
+  display: grid;
+  grid-template-columns: minmax(68px, 24%) minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  text-align: start;
+}
+.large-card:hover { border-color: var(--primary); }
+.large-card:active { background: var(--primary-soft); }
+.large-card .featured-cover { border-radius: 7px; aspect-ratio: 1.3; }
+.large-card .featured-cover :deep(.cover-placeholder) { padding: 2px; }
+.recommendation-copy { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.recommendation-copy small, .recommendation-copy > span { color: var(--muted); font-size: .875rem; }
+.recommendation-copy small, .detail-title p { font-variant-numeric: tabular-nums; }
+.destination-results .large-card { grid-template-columns: minmax(0, 1fr); padding: 0; overflow: hidden; gap: 0; }
+.destination-results .featured-cover { aspect-ratio: 2.24; border-radius: 0; }
+.destination-results .recommendation-copy { padding: 14px 16px; }
+.destination-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-block: 12px 16px;
+  padding-inline: 12px 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.main-action, .outline, .back, .toolbar-link, .edit-title, .date-entry, .preview-map-button, .show-day-map,
+.attraction-edit, .add-place, .sheet-head button, .delete {
+  min-height: 44px;
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
+  padding: 8px 12px;
+  background: transparent;
+  color: var(--primary);
+  font-weight: 650;
+  transition: background-color 150ms, border-color 150ms;
+}
+.main-action { background: var(--primary); color: var(--primary-ink); }
+.main-action:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 86%, var(--text)); }
+.main-action:active:not(:disabled) { background: color-mix(in srgb, var(--primary) 68%, var(--text)); }
+.main-action:disabled, .toolbar-link:disabled { opacity: .66; }
+.home-actions button { font-size: .875rem; white-space: nowrap; }
+.home-actions .toolbar-link { padding-inline: 6px; }
+.back { padding-inline: 0 8px; text-align: start; }
+.back span { font-size: 1.25em; line-height: 1; }
+.outline, .edit-title, .preview-map-button, .show-day-map, .attraction-edit { border-color: var(--border); background: var(--surface); }
+.outline:hover, .toolbar-link:hover, .back:hover, .edit-title:hover, .date-entry:hover, .preview-map-button:hover,
+.show-day-map:hover, .attraction-edit:hover, .add-place:hover, .sheet-head button:hover, .create-option:hover { background: var(--primary-soft); }
+.page-title, .detail-title h1 { font-size: clamp(1.75rem, 4vw, 2rem); line-height: 1.25; overflow-wrap: anywhere; }
+.detail-title h1 { text-wrap: balance; }
+.page-title { margin-block: 8px 16px; }
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 14px;
+  border: 1px solid var(--field-border);
+  border-radius: var(--control-radius);
+  background: var(--surface);
+}
+.search-box:focus-within { border-color: var(--focus); }
+.search-box input { width: 100%; min-width: 0; min-height: 48px; background: transparent; border: 0; padding: 0 6px; }
+.search-box input::-webkit-search-cancel-button { appearance: none; }
+.search-box button { min-width: 44px; min-height: 44px; border: 0; background: transparent; color: var(--primary); font-size: 1.25rem; }
+.suggestions { display: grid; margin-block-start: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.suggestions button {
+  min-height: 48px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 10px 12px;
+  border: 0;
+  border-inline-start: 3px solid transparent;
+  border-radius: var(--control-radius);
+  background: transparent;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.suggestions button + button { border-top: 1px solid var(--border); }
+.suggestions button.chosen { border-inline-start-color: var(--primary); }
+.suggestions button.chosen, .suggestions button:hover { background: var(--primary-soft); color: var(--primary); }
+.suggestions small { color: var(--muted); font-size: .8125rem; }
+.popular { margin-block: 24px; }
+.popular div { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 12px; }
+.detail-head { padding-bottom: 12px; }
+.detail-actions { margin-bottom: 10px; }
+.detail-title { display: flex; align-items: start; justify-content: space-between; gap: 8px 12px; }
+.detail-title > div { min-width: 0; }
+.detail-title p { margin-block: 6px 0; color: var(--muted); font-size: .875rem; }
+.detail-title .edit-title { flex-shrink: 0; }
+.date-entry { margin: 6px 0 0; padding-inline-start: 0; }
+.day-tabs { margin-bottom: 16px; }
+.day-heading { margin-block-end: 12px; }
+.map-preview, .notes { margin-block-end: 24px; }
+.map-box { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); }
+.section-heading, .notes h2 { margin-block-end: 8px; }
+.note-card, .day-summary, .attraction-card, .no-results {
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+.note-card { white-space: pre-wrap; }
+.day-summary { display: block; width: 100%; margin-block-end: 8px; text-align: start; }
+.day-summary span, .day-summary p { display: block; margin-block-start: 4px; color: var(--muted); }
+button.day-summary:hover { border-color: var(--primary); }
+.attraction-card { margin-block: 8px; border-inline-start: 3px solid var(--primary); }
+.attraction-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.attraction-heading > div { flex: 1 1 116px; min-width: 0; }
+.attraction-heading small, .attraction-card p, .no-results { color: var(--muted); }
+.attraction-heading small { font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.attraction-heading h3 { font-size: 1.125rem; line-height: 1.35; }
+.place-number { flex: none; display: grid; place-items: center; min-width: 36px; min-height: 36px; padding: 2px 6px; border-radius: 8px; background: var(--route-soft); color: var(--route-point); font-weight: 700; }
+.attraction-image { width: 100%; aspect-ratio: 2.24; object-fit: cover; border-radius: var(--control-radius); margin-block-start: 12px; }
+.attraction-card p { margin-block-start: 8px; white-space: pre-wrap; }
+.attraction-card p b { color: var(--text); }
+.add-place { width: 100%; border: 1px dashed var(--field-border); margin-block-start: 12px; background: var(--surface); }
+.bottom-bar {
+  position: sticky;
+  z-index: 6;
+  bottom: 0;
+  margin-block-start: 24px;
+  padding: 12px 0 max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+.bottom-bar .main-action { width: 100%; }
+.status, .recovery, .panel-error { padding: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.home-page > .status { width: min(calc(100% - 2 * var(--gutter)), 756px); margin-inline: auto; }
+.status button, .recovery button, .panel-error button { min-height: 44px; padding: 6px; border: 0; background: transparent; text-decoration: underline; color: inherit; }
+.status.error, .panel-error { color: var(--danger); background: var(--danger-soft); border-radius: var(--control-radius); }
+.recovery { margin-top: 12px; background: var(--warning-soft); color: var(--warning); border-radius: var(--radius); }
+dialog.planner-dialog { width: min(560px, calc(100% - 24px)); max-height: calc(100dvh - max(32px, env(safe-area-inset-top))); overscroll-behavior: contain; }
+dialog.create-dialog { width: min(360px, calc(100% - 24px)); }
+.sheet { padding: 16px 20px 20px; }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.sheet-head h2 { font-size: 1.25rem; line-height: 1.35; }
+.sheet-head button { flex: none; min-width: 44px; font-size: 1.25rem; }
+.sheet p { color: var(--muted); margin-bottom: 8px; }
+.sheet a { color: var(--primary); text-decoration: underline; }
+.sheet label { display: block; font-weight: 650; margin: 12px 0; }
+.sheet input, .sheet textarea, .sheet select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--field-border);
+  border-radius: var(--control-radius);
+  background: var(--surface-inset);
+}
+.sheet textarea { resize: vertical; }
+.sheet > .main-action { width: 100%; margin-top: 12px; }
+.import-actions { display: flex; justify-content: flex-end; margin-block: 12px; }
+.import-sheet .import-error { color: var(--danger); margin-block-start: 8px; }
+.import-day { margin-block-start: 8px; padding: 8px 12px; border-inline-start: 3px solid var(--primary); background: var(--surface-inset); }
+.import-day p { margin: 4px 0 0; }
+.delete { display: block; margin: 8px auto 0; color: var(--danger); }
+.delete:hover { background: var(--danger-soft); }
+.create-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background: var(--surface);
+  text-align: start;
+}
+.create-option small { display: block; color: var(--muted); font-size: .875rem; }
+.create-option span:last-child { color: var(--primary); }
+@media (min-width: 650px) {
+  .planner { --gutter: 32px; }
+  .home-toolbar { min-height: 66px; }
+  .destination-results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .destination-results .no-results { grid-column: 1 / -1; }
+}
+@media (max-width: 550px) {
+  dialog.planner-dialog:not(.create-dialog) { width: 100%; margin: auto 0 0; border-radius: var(--radius) var(--radius) 0 0; padding-bottom: env(safe-area-inset-bottom); }
+  dialog.create-dialog { margin: calc(68px + env(safe-area-inset-top)) 12px auto auto; }
+}
 </style>

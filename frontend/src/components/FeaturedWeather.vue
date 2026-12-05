@@ -102,4 +102,8 @@ li { display: grid; align-content: start; gap: 4px; line-height: 1.45; }
 time, small { font-size: 12px; color: #475e68; }
 p { margin: 6px 0 0; }
 button { padding: 0 10px; background: transparent; border: 0; text-decoration: underline; }
+.featured-weather{border-color:var(--border,#d9dfec);border-radius:var(--radius,12px);background:var(--surface-inset,#f6f7fc);color:var(--text,#19263d)}
+select{border-color:var(--border,#d9dfec);border-radius:var(--control-radius,10px);background:var(--surface,#fff);color:var(--text,#19263d)}
+time,small{color:var(--muted,#4e5d75)}button{color:var(--primary,#4938b1)}
+:is(button,select):focus-visible{outline:3px solid var(--focus,#4938b1);outline-offset:2px}
 </style>

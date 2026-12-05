@@ -85,18 +85,17 @@ watch(() => [route.params.id,user.value?.id], load, {immediate:true,flush:'sync'
 </script>
 
 <template>
-  <div class="wrap">
-    <router-link class="back-link" to="/spots">← 返回地点探索</router-link>
+  <main class="spot-page">
+    <header class="page-header"><router-link class="back-link" to="/spots">← 返回地点探索</router-link></header>
     <p v-if="error" class="empty" role="alert">{{ error }} <button @click="load">重新加载景点</button></p>
     <p v-else-if="!detail" class="loading">加载中…</p>
     <template v-else>
       <div class="crumb">当前位置：旅游景点 / {{ detail.spot.city }} / <b>{{ detail.spot.name }}</b></div>
 
-      <div class="hero" :style="detail.spot.image_url ? { backgroundImage: `url(${detail.spot.image_url})` } : {}">
-        <div class="hero-cap">
-          <h2>{{ detail.spot.name }}</h2>
-          <p>{{ detail.spot.city }} · {{ detail.spot.district || '未知区域' }} · {{ detail.address || '地址待补' }}</p>
-        </div>
+      <div class="hero" :style="detail.spot.image_url ? { backgroundImage: `url(${detail.spot.image_url})` } : {}" aria-hidden="true"></div>
+      <div class="hero-cap">
+        <h1>{{ detail.spot.name }}</h1>
+        <p>{{ detail.spot.city }} · {{ detail.spot.district || '未知区域' }} · {{ detail.address || '地址待补' }}</p>
       </div>
 
       <div class="panel">
@@ -106,13 +105,15 @@ watch(() => [route.params.id,user.value?.id], load, {immediate:true,flush:'sync'
           <span v-else-if="detail.spot.fee_status === 'paid'" class="badge-price">收费 · 票价待确认</span>
           <span v-else class="badge-unknown">票价以景区公示为准</span>
 
-          <SpotToTrip :detail="detail" @dirty="collectDirty = $event" />
-          <button class="fav-btn" :class="{ on: detail.favorited }" :disabled="favBusy || checking || favUncertain" @click="toggleFav">
-            {{ detail.favorited ? '❤ 已收藏' : '♡ 收藏' }} · {{ detail.favorite_count }} 人
-          </button>
           <a v-if="detail.source_url" class="src-link" :href="detail.source_url" target="_blank" rel="noopener">
             ↗ 在{{ detail.source }}查看
           </a>
+        </div>
+        <div class="place-actions">
+          <SpotToTrip :detail="detail" @dirty="collectDirty = $event" />
+          <button class="fav-btn" :aria-pressed="detail.favorited" :disabled="favBusy || checking || favUncertain" @click="toggleFav">
+            {{ detail.favorited ? '❤ 已收藏' : '♡ 收藏' }} · {{ detail.favorite_count }} 人
+          </button>
         </div>
         <p v-if="favError" role="alert">{{ favError }}</p>
         <button v-if="pendingFavorite" class="interaction-retry" type="button" :disabled="favBusy || checking || favConflict" @click="toggleFav">继续这次收藏操作</button>
@@ -142,20 +143,22 @@ watch(() => [route.params.id,user.value?.id], load, {immediate:true,flush:'sync'
           </div>
           <p class="fact-note">
             该景点的文字简介尚未收录。以上地址、类型与坐标取自
-            {{ detail.source || '高德地图开放平台' }}，点右上角「在{{ detail.source }}查看」可阅读原始 POI 资料。
+            {{ detail.source || '高德地图开放平台' }}，点「在{{ detail.source }}查看」可阅读原始 POI 资料。
           </p>
         </div>
       </div>
 
       <!-- 位置地图（静态图，后端代理生成，key 不外泄） -->
       <div v-if="detail.spot.lng && detail.spot.lat" class="panel">
-        <div class="pos-title">📍 位置 <small>静态地图 · 红点为景区位置</small></div>
+        <h2 class="pos-title">位置 <small>静态地图 · 红点为景区位置</small></h2>
         <a
+          v-if="!mapFailed"
+          class="map-link"
           :href="`https://uri.amap.com/marker?position=${detail.spot.lng},${detail.spot.lat}&name=${encodeURIComponent(detail.spot.name)}&src=travel-planner&coordinate=gaode`"
           target="_blank" rel="noopener"
         >
           <img
-            v-if="!mapFailed" class="pos-map" alt="景区位置图"
+            class="pos-map" alt="景区位置图"
             :src="`${BASE}/api/map/static?points=${detail.spot.lng},${detail.spot.lat}&size=640*240&zoom=14&label=0&path=0`"
             @error="mapFailed = true"
           />
@@ -164,7 +167,7 @@ watch(() => [route.params.id,user.value?.id], load, {immediate:true,flush:'sync'
       </div>
 
       <section class="panel related" aria-labelledby="related-title">
-        <h3 id="related-title">相关攻略</h3>
+        <h2 id="related-title">相关攻略</h2>
         <p v-if="guidesLoading" role="status">正在加载相关攻略…</p>
         <p v-else-if="guidesError" role="alert">{{ guidesError }} <button type="button" @click="loadGuides()">重试</button></p>
         <p v-else-if="!guides.length">暂无相关公开攻略。</p>
@@ -172,85 +175,87 @@ watch(() => [route.params.id,user.value?.id], load, {immediate:true,flush:'sync'
       </section>
 
     </template>
-  </div>
+  </main>
 </template>
 
 <style scoped>
-.back-link{display:inline-flex;align-items:center;min-height:44px;color:var(--green);font-size:13px;margin-bottom:8px}.pos-title+p,.panel p[role=status]{font-size:13px;line-height:1.7}.panel p[role=status] a{color:var(--green)}
-
-.related h3{font-size:16px}.related p,.related li{font-size:13px;line-height:1.8;margin-top:8px}.related ul{padding-left:20px}.related a{color:var(--green)}.related button{min-height:44px;border:1px solid var(--green-border);border-radius:8px;background:white;padding:8px 12px}
-
-.interaction-check,.comment-pending{font-size:12px;line-height:1.7;margin:12px 0;color:var(--text-sub)}.interaction-retry,.interaction-check button,.comment-pending button,.empty button{min-height:44px;border:1px solid var(--green-border);border-radius:8px;background:white;color:var(--green);padding:8px 12px;font:inherit}.interaction-retry:disabled,.interaction-check button:disabled,.comment-pending button:disabled{opacity:.5}.panel p[role=alert]{font-size:12px;color:#a33;line-height:1.7}.stars{display:inline-flex}.stars button{min-width:36px;min-height:44px;border:0;background:none;font:inherit}.editor-row{flex-wrap:wrap}
-.crumb { font-size: 12px; color: #888; margin-bottom: 12px; }
+.spot-page {
+  width: min(100% - clamp(32px, 8vw, 80px), 840px);
+  margin: 0 auto;
+  padding-bottom: 48px;
+  color: var(--text);
+}
+.page-header { margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+.back-link { display: inline-flex; align-items: center; min-height: 52px; color: var(--primary); font-weight: 700; }
+.crumb { margin-bottom: 10px; color: var(--muted); font-size: .875rem; overflow-wrap: anywhere; }
 .hero {
-  height: 260px; border-radius: 12px; overflow: hidden;
-  background: linear-gradient(135deg, #2a8a67, #1a6e50); background-size: cover; background-position: center;
-  display: flex; align-items: flex-end;
+  min-height: clamp(138px, 32vw, 290px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background-color: var(--primary-soft);
+  background-image: repeating-radial-gradient(ellipse at 102% 112%, transparent 0 16px, var(--border) 17px 18px, transparent 19px 32px);
+  background-position: center;
+  background-size: cover;
 }
-.hero-cap { width: 100%; padding: 30px 20px 16px; color: #fff; background: linear-gradient(transparent, rgba(0,0,0,.55)); }
-.hero-cap h2 { font-size: 21px; margin-bottom: 4px; }
-.hero-cap p { font-size: 13px; opacity: .9; }
-.panel { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-top: 14px; }
-.meta { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-/* 主行动：景点页唯一一个实心按钮，指向规划助手 */
-.plan-btn {
-  background: var(--green); color: #fff;
-  border-radius: 20px; padding: 6px 15px; font-size: 13px; font-weight: 600;
-  transition: background .15s;
+.hero-cap { margin: 14px 0 0; }
+.hero-cap h1 { font-size: clamp(1.75rem, 5vw, 2.25rem); line-height: 1.2; overflow-wrap: anywhere; }
+.hero-cap p, .tags { margin-top: 5px; color: var(--muted); line-height: 1.6; }
+.panel {
+  margin-top: 14px;
+  padding: clamp(12px, 3vw, 20px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
 }
-.plan-btn:hover { background: #14563e; }
-.fav-btn {
-  border: 1.5px solid var(--green-border); background: var(--green-soft); color: var(--green);
-  border-radius: 20px; padding: 5px 14px; font-size: 13px;
+.meta, .place-actions { display: flex; align-items: start; flex-wrap: wrap; gap: 8px; }
+.meta { align-items: center; justify-content: space-between; }
+.place-actions { margin-top: 6px; }
+button {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background: var(--surface);
+  color: var(--primary);
+  font: inherit;
+  font-weight: 700;
 }
-.fav-btn.on { background: #fdeeee; border-color: #e5b4b4; color: #c0392b; }
-.fav-btn:disabled { opacity: .6; }
-.src-link {
-  margin-left: auto; font-size: 12.5px; color: var(--green);
-  border: 1px solid var(--green-border); background: var(--green-soft);
-  padding: 5px 12px; border-radius: 20px;
+button:disabled { opacity: .55; cursor: not-allowed; }
+.fav-btn[aria-pressed="true"] { background: var(--primary-soft); color: var(--primary); }
+.src-link, .related a { display: inline-flex; align-items: center; min-height: 44px; color: var(--primary); font-weight: 700; }
+.badge-free, .badge-price, .badge-unknown {
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-inset);
+  color: var(--muted);
+  font-size: .8125rem;
+  font-weight: 700;
 }
-.tags { font-size: 12.5px; color: #888; margin-top: 10px; }
-.desc { font-size: 13.5px; line-height: 2; margin-top: 8px; color: #333; }
-/* 简介缺位时的替代信息区：两列字段，行高紧凑，视觉上仍是"内容"而不是"占位" */
-.facts {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 22px; margin-top: 10px;
+.badge-free { background: var(--primary-soft); color: var(--primary); }
+.interaction-check, .interaction-retry { margin-top: 10px; }
+.panel p[role="status"], .panel p[role="alert"] { padding: 8px 0; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
+.panel p[role="alert"] { color: var(--danger); }
+.panel p[role="status"] a { display: inline-flex; align-items: center; min-height: 44px; color: var(--primary); }
+.desc { margin-top: 8px; font-size: 1rem; line-height: 1.75; overflow-wrap: anywhere; }
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px; margin-top: 12px; }
+.fact { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px; padding: 5px 0; }
+.fact span, .fact-note { color: var(--muted); }
+.fact b { font-weight: 650; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.fact-note { grid-column: 1 / -1; padding-top: 8px; border-top: 1px solid var(--border); line-height: 1.6; }
+.pos-title, .related h2 { margin-bottom: 8px; font-size: 1.125rem; }
+.pos-title small { display: inline-block; margin-inline-start: 6px; color: var(--muted); font-size: .8125rem; font-weight: 400; }
+.map-link { display: block; border-radius: var(--control-radius); }
+.pos-map { width: 100%; border: 1px solid var(--border); border-radius: inherit; }
+.related ul { list-style: none; }
+.related li { border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.related p { color: var(--muted); }
+.empty, .loading { padding: 12px; border-radius: var(--radius); background: var(--surface-inset); text-align: start; }
+.empty { color: var(--danger); }
+:where(button, a):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (hover: hover) {
+  a:hover { text-decoration: underline; }
+  button:not(:disabled):hover { background: var(--primary-soft); }
 }
-.fact { display: flex; gap: 8px; font-size: 13px; line-height: 1.7; min-width: 0; }
-.fact span { flex: 0 0 60px; color: #8b968f; }
-.fact b { font-weight: 600; color: #333; word-break: break-all; }
-.fact-note {
-  grid-column: 1 / -1; font-size: 11.5px; color: #93a09a;
-  line-height: 1.7; margin-top: 2px; padding-top: 8px; border-top: 1px dashed var(--line);
-}
-.pos-title { font-weight: 700; font-size: 13.5px; margin-bottom: 8px; }
-.pos-title small { font-weight: 400; font-size: 11.5px; color: var(--text-sub); margin-left: 6px; }
-.pos-map { width: 100%; border-radius: 8px; display: block; border: 1px solid var(--line); }
-.editor textarea {
-  width: 100%; border: 1.5px solid #ccc; border-radius: 10px;
-  padding: 10px 12px; font-size: 13.5px; resize: vertical; font-family: inherit;
-}
-.editor textarea:focus { outline: none; border-color: var(--green); }
-.editor-row { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
-.stars button { font-size: 20px; color: #999; cursor: pointer; }
-.stars button.on { color: #a96b12; }
-.msg { font-size: 12px; color: var(--green); flex: 1; }
-.btn-send {
-  background: var(--green); color: #fff; border: none;
-  border-radius: 8px; padding: 8px 18px; font-size: 13px;
-}
-.btn-send:disabled { opacity: .6; }
-.hint { font-size: 13px; color: #666; }
-.hint .lk { color: var(--green); cursor: pointer; font-weight: 600; }
-.comment { border-bottom: 1px dashed var(--line); padding: 10px 0; }
-.comment:last-child { border: none; }
-.c-head { display: flex; gap: 10px; font-size: 12.5px; margin-bottom: 4px; align-items: baseline; }
-.c-time { color: #aaa; font-size: 11.5px; }
-.c-rate { color: #e8a33d; }
-.comment p { font-size: 13px; color: #444; }
-@media (max-width: 640px) {
-  .hero { height: 180px; }
-  .facts { grid-template-columns: 1fr; gap: 6px; }   /* 窄屏两列会把地址挤成竖条 */
-}
+@media (max-width: 640px) { .facts { grid-template-columns: 1fr; gap: 4px; } }
 </style>

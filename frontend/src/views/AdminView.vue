@@ -60,9 +60,9 @@ onBeforeUnmount(() => { generation++; request++ })
       <section class="panel">
         <form class="search" @submit.prevent="load(1)"><label for="admin-search">关键词</label><input id="admin-search" v-model="keyword" placeholder="输入关键词" :disabled="saving"/><button type="submit" :disabled="loading || saving">搜索</button><button type="button" :disabled="loading || saving" @click="load(page)">刷新</button><span>共 {{ total }} 条</span></form>
         <p v-if="error" class="error" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
-        <p v-if="loading">加载中…</p><p v-else-if="!rows.length && !error">暂无数据</p>
-        <div v-if="rows.length" class="table-wrap"><table>
-          <template v-if="active === 'users'"><thead><tr><th>ID</th><th>用户名</th><th>昵称</th><th>注册时间</th><th>状态</th><th>操作</th></tr></thead><tbody><tr v-for="u in rows" :key="u.id"><td>{{ u.id }}</td><td>{{ u.username }}</td><td>{{ u.nickname }}</td><td>{{ u.created_at }}</td><td>{{ u.is_active ? '正常' : '停用' }}{{ u.is_admin ? ' · 管理员' : '' }}</td><td><button type="button" :disabled="saving || loading || (u.id === user.id && u.is_active)" @click="update('user', u)">{{ u.is_active ? '停用' : '启用' }}</button></td></tr></tbody></template>
+        <p v-if="loading" class="result-status" role="status">加载中…</p><p v-else-if="!rows.length && !error" class="result-status">暂无数据</p>
+        <div v-if="rows.length" class="table-wrap" tabindex="0" role="region" aria-label="管理结果"><table>
+          <template v-if="active === 'users'"><thead><tr><th>ID</th><th>用户名</th><th>昵称</th><th>注册时间</th><th>状态</th><th>操作</th></tr></thead><tbody><tr v-for="u in rows" :key="u.id"><td>{{ u.id }}</td><td>{{ u.username }}</td><td>{{ u.nickname }}</td><td>{{ u.created_at }}</td><td>{{ u.is_active ? '正常' : '停用' }}{{ u.is_admin ? ' · 管理员' : '' }}</td><td><button type="button" :class="{ destructive: u.is_active }" :disabled="saving || loading || (u.id === user.id && u.is_active)" @click="update('user', u)">{{ u.is_active ? '停用' : '启用' }}</button></td></tr></tbody></template>
           <template v-else-if="active === 'spots'"><thead><tr><th>ID</th><th>名称</th><th>城市</th><th>标签</th><th>收费标记</th><th>收藏总数</th><th>操作</th></tr></thead><tbody><tr v-for="s in rows" :key="s.id"><td>{{ s.id }}</td><td>{{ s.name }}</td><td>{{ s.city }}</td><td>{{ s.tags }}</td><td>{{ s.fee_status === 'free' ? '免费' : s.fee_status === 'paid' ? '收费' : '价格状态未知' }}</td><td>{{ s.favorite_count }}</td><td><button v-if="s.fee_status !== 'paid'" type="button" :disabled="saving || loading" @click="update('spot', s, false)">标为收费</button> <button v-if="s.fee_status !== 'free'" type="button" :disabled="saving || loading" @click="update('spot', s, true)">标为免费</button></td></tr></tbody></template>
           <template v-else><thead><tr><th>ID</th><th>公开攻略</th><th>作者</th><th>城市</th><th>配图</th><th>关联景点</th><th>时间</th></tr></thead><tbody><tr v-for="g in rows" :key="g.id"><td>{{ g.id }}</td><td><router-link :to="`/guides/${g.id}`">{{ g.title }}</router-link></td><td>{{ g.author }}</td><td>{{ g.city }}</td><td><div class="images"><img v-for="(url, i) in g.images" :key="i" :src="url" :alt="`${g.title} 配图 ${i + 1}`" loading="lazy"/><span v-if="!g.images?.length">—</span></div></td><td>{{ g.spots?.map(s => s.name).join('、') || '—' }}</td><td>{{ g.created_at }}</td></tr></tbody></template>
         </table></div>
@@ -72,9 +72,76 @@ onBeforeUnmount(() => { generation++; request++ })
   </main>
 </template>
 <style scoped>
-.admin-page { max-width: 1200px; min-height: 80vh; margin: auto; padding: 24px 20px 64px; color: #1c302e; }
-.heading { display: flex; align-items: center; gap: 24px; } h1 { font-size: 24px; } a { color: #265f54; }
-.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0; } button { cursor: pointer; border: 1px solid #c9dcd4; background: white; color: #265f54; border-radius: 9px; padding: 9px 12px; font: inherit; } button.selected { background: #265f54; color: white; } button:disabled { opacity: .5; cursor: default; }
-.panel, .message { background: white; border: 1px solid #e3ece9; border-radius: 16px; padding: 18px; } .search { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; } input { border: 1px solid #c9dcd4; border-radius: 9px; padding: 9px; font: inherit; } .error { color: #a33636; overflow-wrap: anywhere; }
-.table-wrap { overflow-x: auto; } table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 14px; } th, td { padding: 10px; text-align: left; border-bottom: 1px solid #e3ece9; vertical-align: top; } th { white-space: nowrap; } .images { display: flex; gap: 5px; } .images img { width: 55px; height: 55px; object-fit: cover; border-radius: 5px; } .pager { display: flex; align-items: center; gap: 12px; margin-top: 18px; }
+.admin-page {
+  width: min(100% - clamp(32px, 8vw, 80px), 1200px);
+  min-height: 80vh;
+  margin: 0 auto;
+  padding: 20px 0 64px;
+  color: var(--text);
+}
+.heading { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.heading a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; }
+h1 { font-size: clamp(1.5rem, 4vw, 2rem); line-height: 1.25; }
+a { color: var(--primary); }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 12px; }
+button, input { min-height: 44px; font: inherit; }
+button {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background: var(--surface);
+  color: var(--primary);
+  font-weight: 700;
+}
+button.selected, button[type="submit"] {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-ink);
+}
+button.destructive { color: var(--danger); }
+button:disabled { opacity: .55; cursor: not-allowed; }
+.panel, .message {
+  padding: clamp(12px, 3vw, 24px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.message { margin-top: 16px; }
+.message button { margin-top: 8px; }
+.search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.search label { font-weight: 700; }
+input {
+  flex: 1 1 12rem;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--field-border);
+  border-radius: var(--control-radius);
+  background: var(--surface-inset);
+  color: var(--text);
+}
+.search span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.error, .result-status, .panel > p[role="status"] {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--control-radius);
+  background: var(--surface-inset);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.error { background: var(--danger-soft); color: var(--danger); }
+.table-wrap { max-width: 100%; margin-top: 12px; overflow-x: auto; }
+table { width: 100%; min-width: 610px; border-collapse: collapse; }
+th, td { padding: 8px 12px; border-bottom: 1px solid var(--border); text-align: start; vertical-align: middle; }
+th { background: var(--surface-inset); font-size: .875rem; white-space: nowrap; }
+td:first-child, .pager { font-variant-numeric: tabular-nums; }
+td { overflow-wrap: anywhere; }
+td button { margin: 2px; white-space: nowrap; }
+.images { display: flex; flex-wrap: wrap; gap: 4px; }
+.images img { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; }
+.pager { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 16px; }
+:where(button, a, input, .table-wrap):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (hover: hover) {
+  a:hover { text-decoration: underline; }
+  button:not(.selected, [type="submit"]):not(:disabled):hover { background: var(--primary-soft); }
+}
 </style>
