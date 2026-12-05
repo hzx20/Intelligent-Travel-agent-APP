@@ -6,7 +6,7 @@ import { useAuth } from '../store/auth'
 import { guestTrips, isGuestTripId } from '../store/guestTrips'
 import { saveTripSnapshot } from '../store/tripSnapshotSave'
 import PlannerTripList from '../components/PlannerTripList.vue'
-import FeaturedCarousel from '../components/FeaturedCarousel.vue'
+import FeaturedStrip from '../components/FeaturedStrip.vue'
 import FeaturedCover from '../components/FeaturedCover.vue'
 import FeaturedCoverCredit from '../components/FeaturedCoverCredit.vue'
 import TripDatePicker from '../components/TripDatePicker.vue'
@@ -59,15 +59,16 @@ watch(() => [trip.value, personal.value], async ([value, isPersonal], _, onClean
 function profileFor(item) { return placeProfiles.value[item.name] || {} }
 function openMap(dayNumber = 0) { mapDayNumber.value = dayNumber; mapOpen.value = true }
 function followingLeg(item) { return (legsByDay.value[currentDay.value?.day_number] || []).find(leg => leg.start.id === item.id) }
-const activeFeaturedId = ref(''), recommendationsExpanded = ref(false), recommendationCategory = ref('到县城去')
+const recommendationsExpanded = ref(false), recommendationCategory = ref('到县城去')
+const featuredStrip = ref(null)
 const recommendationsHeading = ref(null)
-const carouselCards = computed(() => featured.value.filter(card => card.homepage_order != null).sort((a, b) => a.homepage_order - b.homepage_order))
+const featuredCards = computed(() => featured.value.filter(card => card.homepage_order != null).sort((a, b) => a.homepage_order - b.homepage_order))
 const categoryCards = computed(() => featured.value.filter(card => card.recommendation_category === recommendationCategory.value))
 const coverCredits = computed(() => Object.fromEntries(featured.value.filter(card => card.cover_url && card.cover_credit)
   .map(card => [card.cover_url, card.cover_credit])))
 let featuredReturn = null
-function openFeatured(card, source = 'carousel') {
-  featuredReturn = { id: card.id, source, scrollY: window.scrollY }
+function openFeatured(card, source = 'strip') {
+  featuredReturn = { id: card.id, source, scrollY: window.scrollY, scrollLeft: featuredStrip.value?.getScrollLeft() ?? 0 }
   router.push(`/trips/featured/${card.id}`)
 }
 async function openRecommendations() {
@@ -78,7 +79,7 @@ async function openRecommendations() {
 async function collapseRecommendations() {
   recommendationsExpanded.value = false
   await nextTick()
-  document.querySelector('.carousel .view-all')?.focus()
+  featuredStrip.value?.focusViewAll()
 }
 async function restoreFeaturedReturn() {
   if (!featuredReturn || screen.value !== 'home') return
@@ -88,8 +89,11 @@ async function restoreFeaturedReturn() {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (screen.value !== 'home') return
     window.scrollTo(0, saved.scrollY)
-    const buttons = document.querySelectorAll(saved.source === 'list' ? '.category-card' : '.featured-strip .mini-card')
-    ;[...buttons].find(button => button.dataset.featuredId === saved.id)?.focus({ preventScroll: true })
+    featuredStrip.value?.restorePosition(saved.scrollLeft, saved.source === 'strip' ? saved.id : null)
+    if (saved.source === 'list') {
+      const buttons = document.querySelectorAll('.category-card')
+      Array.from(buttons).find(button => button.dataset.featuredId === saved.id)?.focus({ preventScroll: true })
+    }
   }))
 }
 const popularDestinations = computed(() => [...new Set(featured.value.map(x => x.destination).filter(Boolean))])
@@ -349,7 +353,7 @@ async function addDay(){if(screen.value==='draft'){trip.value.days.push({id:Date
         <span>搜索城市或国家</span>
         <span class="home-arrow" aria-hidden="true">›</span>
       </button>
-      <FeaturedCarousel v-if="carouselCards.length" :cards="carouselCards" v-model:active-id="activeFeaturedId"
+      <FeaturedStrip v-if="featuredCards.length" ref="featuredStrip" :cards="featuredCards"
         :expanded="recommendationsExpanded" @select="openFeatured" @view-all="openRecommendations" />
       <p v-else-if="!loading" class="no-results">精选行程暂不可用</p>
       <section v-show="recommendationsExpanded" id="featured-recommendations" class="expanded-recommendations" aria-labelledby="recommendations-heading">
