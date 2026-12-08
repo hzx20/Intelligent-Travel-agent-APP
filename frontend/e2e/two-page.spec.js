@@ -37,6 +37,43 @@ test('首页恢复个人行程入口，旧地址清除参数并返回首页', as
   await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible()
 })
 
+test('目的地推荐加载失败时保留目的地，可重试并区分空结果', async ({ page }) => {
+  let finishRequest
+  const waitForFailure = new Promise(resolve => { finishRequest = resolve })
+  await page.route(url => url.pathname.endsWith('/api/featured-trips') && url.searchParams.get('destination') === '杭州市', async route => {
+    await waitForFailure
+    await route.fulfill({ status: 503, json: { detail: '隔离测试中的推荐故障' } })
+  }, { times: 1 })
+
+  await page.goto(HOME + 'trips/new')
+  await page.getByRole('button', { name: '杭州市', exact: true }).click()
+  const results = page.locator('.destination-results')
+  const empty = results.getByText('这里还没有精选路线，可以从空白行程开始。')
+  try {
+    await expect(page.getByRole('status').filter({ hasText: '正在加载…' })).toBeVisible()
+    await expect(results.getByRole('button')).toHaveCount(0)
+    await expect(empty).toHaveCount(0)
+  } finally {
+    finishRequest()
+  }
+
+  const failure = page.getByRole('alert').filter({ hasText: '推荐行程加载失败' })
+  await expect(failure).toContainText('隔离测试中的推荐故障')
+  await expect(results.getByRole('button')).toHaveCount(0)
+  await expect(empty).toHaveCount(0)
+  await failure.getByRole('button', { name: '重新加载推荐' }).click()
+  await expect(page).toHaveURL(url => url.searchParams.get('destination') === '杭州市')
+  await expect(results.getByRole('button', { name: /杭州湖山漫游/ })).toBeVisible()
+  await expect(results.getByRole('button', { name: /成都慢生活/ })).toHaveCount(0)
+  await expect(failure).toHaveCount(0)
+
+  await page.getByRole('button', { name: '更换目的地' }).click()
+  await page.getByRole('searchbox', { name: '输入城市或国家' }).fill('隔离测试目的地')
+  await page.getByRole('button', { name: /使用“隔离测试目的地”继续/ }).click()
+  await expect(empty).toBeVisible()
+  await expect(failure).toHaveCount(0)
+})
+
 test('游客新建行程，编辑地点并从菜单删除', async ({ page }) => {
   await page.goto(HOME)
   await page.getByRole('button', { name: '创建行程' }).click()
@@ -111,6 +148,61 @@ test('登录用户复制精选行程并在刷新后查看', async ({ page }) => 
   await expect(page).toHaveURL(/\/travel\/trips\/\d+$/)
   await page.reload()
   await expect(page.getByRole('heading', { name: title + ' - 副本' })).toBeVisible()
+})
+
+test('账号行程追加在响应丢失后可从首页恢复，且只追加一次', async ({ page, request }) => {
+  const credentials = { username: 'save_' + randomUUID().replaceAll('-', '').slice(0, 16), password: PASSWORD }
+  expect((await request.post(HOME + 'api/auth/register', { data: credentials })).status()).toBe(201)
+  const login = await request.post(HOME + 'api/auth/login', { data: credentials })
+  const headers = { Authorization: `Bearer ${(await login.json()).token}` }
+  const created = await request.post(HOME + 'api/trips', { headers, data: { title: '追加目标', days: 1 } })
+  expect(created.status()).toBe(201)
+  const trip = await created.json()
+
+  await page.goto(HOME + 'me')
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  const loginDialog = page.getByRole('dialog', { name: '登录', exact: true })
+  await loginDialog.getByLabel('用户名', { exact: true }).fill(credentials.username)
+  await loginDialog.getByLabel('密码', { exact: true }).fill(PASSWORD)
+  await loginDialog.getByRole('button', { name: '登录', exact: true }).last().click()
+  await expect(loginDialog).toHaveCount(0)
+  await page.getByRole('link', { name: '返回首页' }).click()
+
+  const attempts = []
+  await page.route('**/api/trips/snapshot-save', async route => {
+    attempts.push(route.request().postDataJSON())
+    const response = await route.fetch()
+    expect(response.ok()).toBe(true)
+    if (attempts.length === 1) await route.abort('connectionreset')
+    else if (attempts.length === 2) await route.fulfill({ json: { id: trip.id + 1 } })
+    else await route.fulfill({ response })
+  })
+  await page.getByRole('button', { name: '创建行程' }).click()
+  await page.getByRole('button', { name: /智能导入/ }).click()
+  const sheet = page.getByRole('dialog', { name: '智能导入地点/行程' })
+  const note = '第1天：9：00西溪湿地'
+  await sheet.getByLabel('分享链接或正文').fill(note)
+  await sheet.getByRole('button', { name: '识别内容' }).click()
+  await sheet.getByLabel('保存到').selectOption({ label: '追加目标' })
+  await sheet.getByRole('button', { name: '确认保存' }).click()
+  await expect(sheet.getByRole('button', { name: '继续原次保存' })).toBeVisible()
+  await sheet.getByRole('button', { name: '继续原次保存' }).click()
+  await expect(sheet.getByRole('alert')).toContainText('无法确认保存结果')
+  await expect(sheet.getByLabel('分享链接或正文')).toHaveValue(note)
+
+  page.once('dialog', dialog => dialog.accept())
+  await page.reload()
+  await expect(page.getByText('上次保存结果待确认。')).toBeVisible()
+  await page.getByRole('button', { name: '继续原次保存' }).click()
+  await expect(page).toHaveURL(HOME + `trips/${trip.id}`)
+  await expect(page.getByRole('heading', { name: '追加目标' })).toBeVisible()
+  await expect(page.getByText('上次保存结果待确认。')).toHaveCount(0)
+  expect(attempts).toHaveLength(3)
+  expect(attempts[1]).toEqual(attempts[0])
+  expect(attempts[2]).toEqual(attempts[0])
+  const saved = await (await request.get(HOME + `api/trips/${trip.id}`, { headers })).json()
+  expect(saved.days).toHaveLength(2)
+  expect(saved.days[1].items.map(({ name, start_time }) => [name, start_time])).toEqual([['西溪湿地', '09:00']])
 })
 
 test('智能导入正文可预览、新建及追加到游客行程', async ({ page }) => {

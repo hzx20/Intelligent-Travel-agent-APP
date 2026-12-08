@@ -92,7 +92,6 @@ jobs:
     env:
       TRAVEL_E2E_PYTHON: python
       TRAVEL_E2E_CHANNEL: chromium
-      PLAYWRIGHT_JUNIT_OUTPUT_FILE: playwright-results/two-page/results.xml
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -108,12 +107,23 @@ jobs:
       - run: npm ci
       - run: python -m pip install -r ../backend/requirements.txt
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e:two-page -- --reporter=list,junit
+      - name: Run two-page browser tests
+        id: two_page
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_FILE: playwright-results/two-page/results.xml
+        run: npm run test:e2e:two-page -- --reporter=list,junit
+      - name: Run planner map browser tests
+        if: ${{ !cancelled() && (steps.two_page.outcome == 'success' || steps.two_page.outcome == 'failure') }}
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_FILE: playwright-results/planner-maps/results.xml
+        run: node node_modules/@playwright/test/cli.js test --config playwright.planner-maps.config.mjs --reporter=list,junit
       - name: Upload Playwright results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: two-page-playwright-${{ github.sha }}-${{ github.run_attempt }}
-          path: frontend/playwright-results/two-page/
+          path: |
+            frontend/playwright-results/two-page/
+            frontend/playwright-results/planner-maps/
           if-no-files-found: ignore
           retention-days: 14

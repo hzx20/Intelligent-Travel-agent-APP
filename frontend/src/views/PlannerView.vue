@@ -60,6 +60,7 @@ function profileFor(item) { return placeProfiles.value[item.name] || {} }
 function openMap(dayNumber = 0) { mapDayNumber.value = dayNumber; mapOpen.value = true }
 function followingLeg(item) { return (legsByDay.value[currentDay.value?.day_number] || []).find(leg => leg.start.id === item.id) }
 const recommendationsExpanded = ref(false), recommendationCategory = ref('到县城去')
+const destinationRecommendations = ref([]), recommendationError = ref('')
 const featuredStrip = ref(null)
 const recommendationsHeading = ref(null)
 const featuredCards = computed(() => featured.value.filter(card => card.homepage_order != null).sort((a, b) => a.homepage_order - b.homepage_order))
@@ -194,8 +195,14 @@ async function load() {
       const result = await api.get('/api/featured-trips')
       if (run === generation) featured.value = result.items || []
     } else if (screen.value === 'recommendations') {
-      const result = await api.get(`/api/featured-trips?destination=${encodeURIComponent(destination.value)}`)
-      if (run === generation) featured.value = result.items || []
+      destinationRecommendations.value = []
+      recommendationError.value = ''
+      try {
+        const result = await api.get(`/api/featured-trips?destination=${encodeURIComponent(destination.value)}`)
+        if (run === generation) destinationRecommendations.value = result.items || []
+      } catch (e) {
+        if (run === generation) recommendationError.value = errorText(e)
+      }
     } else if (screen.value === 'featured') {
       const result = await api.get(`/api/featured-trips/${encodeURIComponent(route.params.id)}`)
       let id = 0
@@ -234,23 +241,37 @@ function snapshot(source) { return {title: source.title, destination:source.dest
 async function saveSnapshot(data, targetTrip=null, resume=false) {
   if (busy.value) return
   if (pending.value && !resume) { error.value='上次保存结果待确认，请先继续原次保存。'; return }
+  if (resume && !pending.value) return
+  if (resume && screen.value === 'draft' && !confirmDeparture()) return
   const owner = user.value?.id || 0, savedKey = pendingKey.value, path = route.fullPath, origin = screen.value
-  error.value=''; busy.value=true
+  error.value = ''
+  busy.value = true
   try {
-    let attempt=pending.value
-    if (!attempt) { attempt={ownerId:owner,requestId:requestId(),snapshot:data,targetId:targetTrip?.id,version:targetTrip?.version}; sessionStorage.setItem(savedKey,JSON.stringify(attempt)); pending.value=attempt }
-    const result=await saveTripSnapshot(attempt)
-    if ((user.value?.id || 0)!==owner) return
-    sessionStorage.removeItem(savedKey); pending.value=null
-    if (route.fullPath!==path) return
-    if (origin === 'featured') copied.value=true
-    else {
-      panel.value=''; leavingAfterSave=true
-      try { await router.push(`/trips/${result.id}`) } finally { leavingAfterSave=false }
-      if(screen.value === 'personal') await load()
+    let attempt = pending.value
+    if (!attempt) {
+      attempt = { ownerId: owner, requestId: requestId(), snapshot: data, targetId: targetTrip?.id, version: targetTrip?.version }
+      sessionStorage.setItem(savedKey, JSON.stringify(attempt))
+      pending.value = attempt
     }
-  } catch(e) { error.value=`${errorText(e)}。可继续原次保存，不会重新创建。` }
-  finally { busy.value=false }
+    const result = await saveTripSnapshot(attempt)
+    if ((user.value?.id || 0) !== owner) return
+    sessionStorage.removeItem(savedKey)
+    pending.value = null
+    if (route.fullPath !== path) return
+    if (origin === 'featured' && !resume) copied.value = true
+    else {
+      panel.value = ''
+      const savedPath = `/trips/${result.id}`
+      if (route.fullPath === savedPath) {
+        await load()
+      } else {
+        leavingAfterSave = true
+        try { await router.push(savedPath) } finally { leavingAfterSave = false }
+      }
+    }
+  } catch (e) {
+    if ((user.value?.id || 0) === owner && route.fullPath === path) error.value = errorText(e)
+  } finally { busy.value = false }
 }
 async function copyFeatured() { const data=snapshot(trip.value); data.title += ' - 副本'; await saveSnapshot(data) }
 let importRevision = 0
@@ -336,8 +357,7 @@ async function addDay(){if(screen.value==='draft'){trip.value.days.push({id:Date
 
 <template>
 <main class="planner" :class="{ 'home-page': screen === 'home' }">
-  <template v-if="screen==='home'">
-    <header class="home-head">
+    <header v-if="screen==='home'" class="home-head">
       <div class="home-toolbar">
         <h1><span class="brand-mark" aria-hidden="true"></span>行程计划</h1>
         <div class="home-actions">
@@ -347,7 +367,12 @@ async function addDay(){if(screen.value==='draft'){trip.value.days.push({id:Date
         </div>
       </div>
     </header>
-    <div class="home-content">
+    <div v-if="pending && !busy && !panel" class="recovery">
+      <span role="status">上次保存结果待确认。</span>
+      <button type="button" @click="saveSnapshot(null,null,true)">继续原次保存</button>
+      <button type="button" @click="abandonPending">放弃恢复</button>
+    </div>
+    <div v-if="screen==='home'" class="home-content">
       <button type="button" class="home-search" aria-label="搜索目的地" @click="router.push('/trips/new')">
         <span class="search-symbol" aria-hidden="true"></span>
         <span>搜索城市或国家</span>
@@ -386,7 +411,6 @@ async function addDay(){if(screen.value==='draft'){trip.value.days.push({id:Date
         :has-more="!!tripsCursor" :loading-more="loadingTripPage" :page-error="tripPageError" :cover-credits="coverCredits"
         @open="id => router.push(`/trips/${id}`)" @deleted="tripDeleted" @refresh="load" @load-more="loadMoreTrips" />
     </div>
-  </template>
   <template v-else-if="screen==='search'">
     <button class="back" aria-label="返回" @click="goBack()"><span aria-hidden="true">‹</span> 返回</button>
     <h1 class="page-title">想去哪儿</h1>
@@ -410,15 +434,19 @@ async function addDay(){if(screen.value==='draft'){trip.value.days.push({id:Date
     <button class="back" aria-label="返回" @click="router.push('/trips/new')"><span aria-hidden="true">‹</span> 返回</button>
     <h1 class="page-title">推荐行程</h1>
     <div class="destination-row"><span>{{ destination }}</span><button type="button" class="toolbar-link" @click="router.push('/trips/new')">更换目的地</button></div>
+    <div v-if="recommendationError" class="status error" role="alert">
+      推荐行程加载失败：{{ recommendationError }}
+      <button type="button" @click="load">重新加载推荐</button>
+    </div>
     <div class="recommendations destination-results">
-      <article v-for="card in featured" :key="card.id" class="recommendation">
+      <article v-for="card in destinationRecommendations" :key="card.id" class="recommendation">
         <button type="button" class="large-card" @click="router.push(`/trips/featured/${card.id}`)">
           <FeaturedCover :src="cover(card)" />
           <span class="recommendation-copy"><strong>{{card.title}}</strong><small>{{card.day_count}} 天 · {{card.place_count}} 个地点</small><span>{{card.description}}</span></span>
         </button>
         <FeaturedCoverCredit :credit="card.cover_credit" />
       </article>
-      <p v-if="!loading&&!featured.length" class="no-results">这里还没有精选路线，可以从空白行程开始。</p>
+      <p v-if="!loading && !recommendationError && !destinationRecommendations.length" class="no-results">这里还没有精选路线，可以从空白行程开始。</p>
     </div>
     <div class="bottom-bar"><button class="main-action" @click="router.push({path:'/trips/draft',query:{destination}})">跳过推荐，继续创建</button></div>
   </template>
@@ -490,13 +518,14 @@ async function addDay(){if(screen.value==='draft'){trip.value.days.push({id:Date
   </div>
   <div v-if="screen==='draft'" class="bottom-bar"><button class="main-action" :disabled="busy" @click="saveSnapshot(snapshot(trip))">{{busy?'正在保存…':'保存行程'}}</button></div>
   </template>
-  <p v-if="loading" class="status" role="status">正在加载…</p><div v-if="error && !panel" class="status error" role="alert">{{error}} <button @click="error=''">关闭</button></div><div v-if="screen !== 'home' && pending && !busy && !panel" class="recovery" role="status">上次保存结果待确认。<button @click="saveSnapshot(pending.snapshot,null,true)">继续原次保存</button><button @click="abandonPending">放弃恢复</button></div>
+  <p v-if="loading" class="status" role="status">正在加载…</p><div v-if="error && !panel" class="status error" role="alert">{{error}} <button @click="error=''">关闭</button></div>
   <TripEditDialog v-if="panel" class="planner-dialog" :class="{ 'create-dialog': panel === 'menu' }"
     :label="{menu:'新建行程', import:'智能导入地点/行程', item:editItem ? '编辑地点' : '添加地点', title:'编辑行程', dates:'选择行程日期'}[panel]"
     :busy="busy" @close="closePanel">
     <div v-if="error && (panel !== 'import' || pending)" class="panel-error" role="alert">
       {{error}} <button type="button" @click="error=''">关闭提示</button>
-      <button v-if="pending" type="button" @click="panel='';saveSnapshot(pending.snapshot,null,true)">继续原次保存</button>
+      <button v-if="pending && !busy" type="button" @click="saveSnapshot(null,null,true)">继续原次保存</button>
+      <button v-if="pending && !busy" type="button" @click="abandonPending">放弃恢复</button>
     </div>
     <section v-if="panel==='menu'" class="sheet menu-panel">
       <div class="sheet-head"><h2>新建行程</h2><button type="button" aria-label="关闭" @click="closePanel">×</button></div>
@@ -772,7 +801,7 @@ button.day-summary:hover { border-color: var(--primary); }
 }
 .bottom-bar .main-action { width: 100%; }
 .status, .recovery, .panel-error { padding: 12px; color: var(--muted); overflow-wrap: anywhere; }
-.home-page > .status { width: min(calc(100% - 2 * var(--gutter)), 756px); margin-inline: auto; }
+.home-page > :is(.status, .recovery) { width: min(calc(100% - 2 * var(--gutter)), 756px); margin-inline: auto; }
 .status button, .recovery button, .panel-error button { min-height: 44px; padding: 6px; border: 0; background: transparent; text-decoration: underline; color: inherit; }
 .status.error, .panel-error { color: var(--danger); background: var(--danger-soft); border-radius: var(--control-radius); }
 .recovery { margin-top: 12px; background: var(--warning-soft); color: var(--warning); border-radius: var(--radius); }

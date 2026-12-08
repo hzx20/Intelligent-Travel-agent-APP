@@ -15,13 +15,41 @@ def test_days_are_preserved_and_place_list_is_unplanned():
         ['西湖', '灵隐寺'], ['河坊街', '西溪湿地']]
 
 
-def test_single_digit_hour_can_be_saved():
+@pytest.mark.parametrize(
+    ('text', 'times'),
+    [
+        ('9:00 西湖 → 10:30 灵隐寺', ['09:00', '10:30']),
+        ('9:00西湖→10:30灵隐寺', ['09:00', '10:30']),
+        ('9：00西湖→10：30灵隐寺', ['09:00', '10:30']),
+        ('西湖 9:00 → 灵隐寺 10:30', ['09:00', '10:30']),
+        ('00:00西湖→23:59灵隐寺', ['00:00', '23:59']),
+    ],
+)
+def test_import_times_can_be_saved(text, times):
     from app.routers.trips import ItemData
-    result = note_import.preview('第1天：9:00 西湖 → 10:30 灵隐寺')
+    result = note_import.preview(f'第1天：{text}')
     items = result['days'][0]['items']
-    assert [item['time'] for item in items] == ['09:00', '10:30']
+    assert [item['name'] for item in items] == ['西湖', '灵隐寺']
+    assert [item['time'] for item in items] == times
     for item in items:
         ItemData.model_validate({'name': item['name'], 'start_time': item['time']})
+
+
+@pytest.mark.parametrize('text', [
+    '24:00西湖', '9:60西湖', '9:000西湖', '109:00西湖',
+    '停留 1:20 西湖', '1:20分钟 西湖', '1:20 min 西湖', '0:45:30 西湖', '9:00.5 西湖',
+    '798艺术区', '12:30号展厅', 'B-12:30 展厅', '编号 12:30 展厅', '展厅12:30',
+    'https://xhslink.com/o/abc?t=9:00 西湖',
+])
+def test_non_clock_numbers_are_not_removed(text):
+    assert note_import._take_time(text) == (text, '')
+
+
+def test_time_outside_a_url_is_still_recognized():
+    link = 'https://xhslink.com/o/abc?t=9:00'
+    name, time = note_import._take_time(f'{link} 13:30 西湖')
+    assert name.split() == [link, '西湖']
+    assert time == '13:30'
 
 
 def test_public_short_link_redirect_and_note_metadata():

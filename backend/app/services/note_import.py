@@ -16,7 +16,14 @@ from app.services.supplier_http import SupplierError
 
 URL = re.compile(r'https?://[^\s<>"\'，。！？）】]+', re.I)
 DAY = re.compile(r'(?i)(?:第\s*([一二三四五六七八九十\d]{1,3})\s*天|\bday\s*(\d{1,2})\b|\bd\s*(\d{1,2})\b)')
-TIME = re.compile(r'\b(?:[01]?\d|2[0-3]):[0-5]\d\b')
+TIME = re.compile(
+    r'(?<![\w:：/])(?<!\w[.-])([01]?[0-9]|2[0-3])[:：]([0-5][0-9])(?![\d:：/]|[.+-]\d)'
+)
+TIME_UNIT = re.compile(
+    r'\s*(?:小时|分钟|毫秒|秒|号|楼|层|室|栋|分(?=\s|$)|(?:hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s)\b)',
+    re.I,
+)
+TIME_LABEL = re.compile(r'(?:编号|序号|房号|门牌(?:号)?|车次|时长|耗时|用时|历时|停留)\s*[:：]?\s*$')
 CN_NUM = {'一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10}
 SHORT_HOSTS = {'xhslink.com', 'www.xhslink.com', 'xhslink.cn', 'www.xhslink.cn'}
 HOSTS = SHORT_HOSTS | {'xiaohongshu.com', 'www.xiaohongshu.com'}
@@ -118,6 +125,24 @@ def _item(name, note='', time=''):
     return {'name': name[:100], 'note': note[:2000], 'time': time}
 
 
+def _take_time(part):
+    links = tuple(URL.finditer(part))
+    for match in TIME.finditer(part):
+        if any(link.start() <= match.start() < link.end() for link in links):
+            continue
+        before, after = part[:match.start()], part[match.end():]
+        # A leading time may touch a Chinese name. Elsewhere, keep the
+        # word boundary so names and numbered identifiers stay intact.
+        touches_word = after and (after[0].isalnum() or after[0] == '_')
+        if touches_word and (before or after[0].isascii()):
+            continue
+        if TIME_UNIT.match(after) or TIME_LABEL.search(before):
+            continue
+        hour, minute = match.groups()
+        return before + after, f'{hour.zfill(2)}:{minute}'
+    return part, ''
+
+
 def _extract_segment(segment):
     """Recognize explicitly formatted route/list entries; do not invent POIs."""
     items = []
@@ -129,14 +154,12 @@ def _extract_segment(segment):
         parts = re.split(r'\s*(?:→|➡|➜|—|->|\s+-\s+|[、，,])\s*', line)
         for part in parts:
             part = part.strip(' ：:。；;📍✨⭐️ ')
-            when = TIME.search(part)
-            if when:
-                part = part[:when.start()] + part[when.end():]
+            part, when = _take_time(part)
             part = re.sub(r'^\s*(?:游览|前往|打卡|参观|到达|逛|去)\s*', '', part).strip(' ：:')
             # A sentence or promotional prose is not a reliable place name.
             if (2 <= len(part) <= 24 and not re.search(r'[！？!?。\n]', part)
                     and not re.search(r'(?:攻略|推荐|旅行|路线|出发|适合|可以|如果|记得|注意|安排|我们|住宿|时间|门票|公里|小时|分钟|上午|下午|晚上|分享|查看|复制|打开|没有地点|无法识别|今天|天气)', part)):
-                items.append(_item(part, time=when.group(0).zfill(5) if when else ''))
+                items.append(_item(part, time=when))
     return items[:100]
 
 
